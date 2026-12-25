@@ -1,0 +1,342 @@
+defmodule Scott.CLI do
+  @moduledoc false
+
+  def main(args) do
+    {:ok, _} = Application.ensure_all_started(:logger)
+    {:ok, _} = Application.ensure_all_started(:req)
+    {:ok, _} = Application.ensure_all_started(:scott)
+
+    {opts, rest, _} =
+      OptionParser.parse(args,
+        strict: [
+          help: :boolean,
+          version: :boolean,
+          mode: :string,
+          model: :string,
+          provider: :string,
+          cwd: :string,
+          resume: :string,
+          repl: :boolean,
+          tui: :boolean
+        ],
+        aliases: [h: :help, v: :version, m: :mode, p: :provider, C: :cwd]
+      )
+
+    cond do
+      opts[:version] -> IO.puts("scott #{version()}")
+      opts[:help] -> IO.puts(help())
+      true -> dispatch(rest, opts)
+    end
+  end
+
+  defp dispatch(["run" | rest], opts), do: run_prompt(Enum.join(rest, " "), opts)
+  defp dispatch(["repl" | _], opts), do: repl(opts)
+  defp dispatch(["tui" | _], opts), do: start_tui(opts)
+  defp dispatch(["sessions" | _], opts), do: list_sessions(opts)
+  defp dispatch([], opts) do
+    cond do
+      opts[:repl] -> repl(opts)
+      opts[:tui] -> start_tui(opts)
+      true -> start_tui(opts)
+    end
+  end
+  defp dispatch(rest, opts), do: run_prompt(Enum.join(rest, " "), opts)
+
+  defp run_prompt("", _opts) do
+    IO.puts(help())
+    System.halt(1)
+  end
+
+  defp run_prompt(prompt, opts) do
+    cwd = opts[:cwd] || File.cwd!()
+    config = Scott.Config.load(cwd, overrides(opts))
+    session_id = opts[:resume] || Scott.Session.Server.new_id()
+    messages = maybe_resume_messages(cwd, opts[:resume])
+    mode = opts[:mode] || Scott.Config.mode(config)
+    model = opts[:model] || Scott.Config.model(config)
+    provider = opts[:provider] || Scott.Config.provider(config)
+
+    on_event = fn
+      %{type: :assistant_delta, content: content} when is_binary(content) -> IO.write(content)
+      %{type: :assistant_done, tool_calls: []} -> IO.write("\n")
+      %{type: :tool_start, name: name, args: args} -> IO.puts(:stderr, "\n[tool] #{name} #{summarize(args)}")
+      %{type: :tool_result, name: name, result: result} -> IO.puts(:stderr, "[tool #{name}] #{summarize(result)}")
+      %{type: :error, error: err} -> IO.puts(:stderr, "[error] #{inspect(err)}")
+      %{type: :error, message: msg} -> IO.puts(:stderr, "[error] #{msg}")
+      _ -> :ok
+    end
+
+    result =
+      Scott.Agent.Loop.run(messages ++ [Scott.LLM.Message.user(prompt)],
+        config: config,
+        cwd: cwd,
+        mode: mode,
+        model: model,
+        provider: provider,
+        approver: approve_fun(config, cwd),
+        on_event: on_event
+      )
+
+    case result do
+      {:ok, new_messages, _resp} ->
+        save_session(cwd, session_id, config, mode, model, provider, drop_system(new_messages))
+        :ok
+      {:error, err} ->
+        IO.puts(:stderr, "Error: #{inspect(err)}")
+        System.halt(1)
+    end
+  end
+
+  defp repl(opts) do
+    cwd = opts[:cwd] || File.cwd!()
+    config = Scott.Config.load(cwd, overrides(opts))
+    mode = opts[:mode] || Scott.Config.mode(config)
+    provider = opts[:provider] || Scott.Config.provider(config)
+    model = opts[:model] || Scott.Config.model(config)
+    session_id = opts[:resume] || Scott.Session.Server.new_id()
+    messages = maybe_resume_messages(cwd, opts[:resume])
+
+    IO.puts("Scott REPL (mode=#{mode} provider=#{provider} model=#{model} session=#{session_id})")
+    IO.puts("Commands: /help /mode plan|build /provider NAME /model NAME /resume ID|last /sessions /new /exit")
+
+    loop(%{cwd: cwd, config: config, mode: mode, provider: provider, model: model, messages: messages, session_id: session_id})
+  end
+
+  defp loop(state) do
+    case IO.gets("scott> ") do
+      :eof -> :ok
+      {:error, _} -> :ok
+      line ->
+        input = String.trim(line)
+        cond do
+          input == "" -> loop(state)
+          input in ["/exit", "/quit"] -> :ok
+          input == "/help" ->
+            IO.puts("/help /exit /new /sessions /resume ID|last /mode plan|build /provider openai|anthropic /model NAME")
+            loop(state)
+          input == "/new" ->
+            id = Scott.Session.Server.new_id()
+            IO.puts("new session #{id}")
+            loop(%{state | messages: [], session_id: id})
+          input == "/sessions" ->
+            list_sessions(%{cwd: state.cwd})
+            loop(state)
+          String.starts_with?(input, "/resume ") ->
+            ref = input |> String.replace_prefix("/resume ", "") |> String.trim()
+            messages = maybe_resume_messages(state.cwd, ref)
+            id = if ref == "last", do: latest_session_id(state.cwd) || state.session_id, else: ref
+            IO.puts("resumed #{id} (#{length(messages)} messages)")
+            loop(%{state | messages: messages, session_id: id})
+          String.starts_with?(input, "/mode ") ->
+            mode = input |> String.replace_prefix("/mode ", "") |> String.trim()
+            IO.puts("mode=#{mode}")
+            loop(%{state | mode: mode})
+          String.starts_with?(input, "/provider ") ->
+            provider = input |> String.replace_prefix("/provider ", "") |> String.trim()
+            model = Scott.Config.get(state.config, [provider, "model"]) || state.model
+            IO.puts("provider=#{provider} model=#{model}")
+            loop(%{state | provider: provider, model: model})
+          String.starts_with?(input, "/model ") ->
+            model = input |> String.replace_prefix("/model ", "") |> String.trim()
+            IO.puts("model=#{model}")
+            loop(%{state | model: model})
+          true ->
+            messages = state.messages ++ [Scott.LLM.Message.user(input)]
+            result = Scott.Agent.Loop.run(messages,
+              config: state.config,
+              cwd: state.cwd,
+              mode: state.mode,
+              model: state.model,
+              provider: state.provider,
+              approver: approve_fun(state.config, state.cwd),
+              on_event: &repl_event/1
+            )
+
+            case result do
+              {:ok, new_messages, _} ->
+                messages = drop_system(new_messages)
+                save_session(state.cwd, state.session_id, state.config, state.mode, state.model, state.provider, messages)
+                loop(%{state | messages: messages})
+              {:error, err} ->
+                IO.puts(:stderr, "Error: #{inspect(err)}")
+                save_session(state.cwd, state.session_id, state.config, state.mode, state.model, state.provider, messages)
+                loop(%{state | messages: messages})
+            end
+        end
+    end
+  end
+
+  defp repl_event(%{type: :assistant_delta, content: content}) when is_binary(content), do: IO.write(content)
+  defp repl_event(%{type: :assistant_done, tool_calls: []}), do: IO.write("\n\n")
+  defp repl_event(%{type: :tool_start, name: name, args: args}), do: IO.puts(:stderr, "\n[tool] #{name} #{summarize(args)}")
+  defp repl_event(%{type: :tool_result, name: name, result: result}), do: IO.puts(:stderr, "[tool #{name}] #{summarize(result)}")
+  defp repl_event(%{type: :error, error: err}), do: IO.puts(:stderr, "[error] #{inspect(err)}")
+  defp repl_event(%{type: :error, message: msg}), do: IO.puts(:stderr, "[error] #{msg}")
+  defp repl_event(_), do: :ok
+
+  defp start_tui(opts) do
+    cwd = opts[:cwd] || File.cwd!()
+    config = Scott.Config.load(cwd, overrides(opts))
+    {:ok, _} = Application.ensure_all_started(:term_ui)
+    TermUI.run(Scott.TUI.App, backend: :tty, context: %{cwd: cwd, config: config, opts: opts})
+  end
+
+  defp list_sessions(opts) do
+    cwd = opts[:cwd] || opts.cwd
+    Scott.Session.StoreJSON.list(cwd)
+    |> Enum.each(fn s -> IO.puts("#{s["id"]}  #{s["updated_at"]}  #{s["mode"]}  #{s["provider"]}/#{s["model"]}") end)
+  end
+
+  defp save_session(cwd, id, _config, mode, model, provider, messages) do
+    meta = %{
+      "id" => id,
+      "cwd" => cwd,
+      "mode" => mode,
+      "model" => model,
+      "provider" => provider,
+      "updated_at" => DateTime.utc_now() |> DateTime.to_iso8601()
+    }
+    Scott.Session.StoreJSON.save(cwd, id, meta, messages)
+  rescue
+    _ -> :ok
+  end
+
+  defp latest_session_id(cwd) do
+    case Scott.Session.StoreJSON.list(cwd) do
+      [%{"id" => id} | _] -> id
+      _ -> nil
+    end
+  end
+
+  defp approve_fun(config, cwd) do
+    fn tool, args ->
+      case Scott.Config.permission(config, tool) do
+        "allow" -> :allow
+        "deny" -> {:deny, "denied by config: #{tool}"}
+        _ -> approve(tool, args, cwd)
+      end
+    end
+  end
+
+  defp maybe_resume_messages(_cwd, nil), do: []
+  defp maybe_resume_messages(cwd, "last") do
+    case Scott.Session.StoreJSON.list(cwd) do
+      [%{"id" => id} | _] -> maybe_resume_messages(cwd, id)
+      _ -> []
+    end
+  end
+  defp maybe_resume_messages(cwd, id) do
+    case Scott.Session.StoreJSON.load(cwd, id) do
+      {:ok, %{messages: messages}} -> atomize_messages(messages)
+      _ -> []
+    end
+  end
+
+  defp atomize_messages(messages) when is_list(messages) do
+    Enum.map(messages, fn msg ->
+      %{
+        role: msg["role"],
+        content: msg["content"] || "",
+        tool_calls: msg["tool_calls"] || [],
+        tool_call_id: msg["tool_call_id"],
+        name: msg["name"]
+      }
+      |> Enum.reject(fn {_k, v} -> is_nil(v) end)
+      |> Map.new()
+    end)
+  end
+
+  defp approve(tool, args, cwd) do
+    IO.puts(:stderr, "\n[permission] #{tool} #{summarize(args)}")
+    show_diff_preview(tool, args, cwd)
+    answer = IO.gets("allow? [y/N/a] ") |> to_string() |> String.trim() |> String.downcase()
+    case answer do
+      "y" -> :allow
+      "yes" -> :allow
+      "a" ->
+        persist_permission(cwd, tool, "allow")
+        :allow
+      "always" ->
+        persist_permission(cwd, tool, "allow")
+        :allow
+      _ -> {:deny, "denied by user"}
+    end
+  end
+
+  defp show_diff_preview("edit_file", args, cwd) do
+    path = Path.expand(args["path"] || "", cwd)
+    diff = Scott.Tools.Diff.preview_edit(path, args["old_string"] || "", args["new_string"] || "")
+    IO.puts(:stderr, diff |> String.slice(0, 4000))
+  end
+  defp show_diff_preview("write_file", args, cwd) do
+    path = Path.expand(args["path"] || "", cwd)
+    diff = Scott.Tools.Diff.preview_write(path, args["content"] || "")
+    IO.puts(:stderr, diff |> String.slice(0, 4000))
+  end
+  defp show_diff_preview("bash", args, _cwd) do
+    IO.puts(:stderr, "$ " <> (args["command"] || ""))
+  end
+  defp show_diff_preview(_, _, _), do: :ok
+
+  defp persist_permission(cwd, tool, value) do
+    path = Path.join([cwd, ".scott", "config.json"])
+    existing = case File.read(path) do
+      {:ok, data} -> case JSON.decode(data) do {:ok, m} when is_map(m) -> m; _ -> %{} end
+      _ -> %{}
+    end
+    perms = Map.get(existing, "permissions") || %{}
+    perms = Map.put(perms, tool, value)
+    existing = Map.put(existing, "permissions", perms)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(existing))
+    IO.puts(:stderr, "[permission] saved #{tool}=#{value} to .scott/config.json")
+  rescue
+    _ -> :ok
+  end
+
+  defp overrides(opts) do
+    %{}
+    |> maybe_put("mode", opts[:mode])
+    |> maybe_put("provider", opts[:provider])
+    |> maybe_put("model", opts[:model])
+  end
+
+  defp maybe_put(map, _k, nil), do: map
+  defp maybe_put(map, k, v), do: Map.put(map, k, v)
+
+  defp summarize(value) when is_binary(value) do
+    value |> String.replace("\n", "\\n") |> String.slice(0, 160)
+  end
+  defp summarize(value) when is_map(value), do: value |> JSON.encode!() |> summarize()
+  defp summarize(value), do: inspect(value) |> summarize()
+
+  defp drop_system(messages), do: Enum.reject(messages, fn m -> (m[:role] || m["role"]) == "system" end)
+
+  defp version do
+    case Application.spec(:scott, :vsn) do
+      nil -> "dev"
+      vsn -> to_string(vsn)
+    end
+  end
+
+  defp help do
+    """
+    Scott - coding agent
+
+    Usage:
+      scott                         Start TUI
+      scott repl                    Start CLI REPL
+      scott run "prompt"            One-shot prompt
+      scott sessions                List saved sessions
+
+    Options:
+      -m, --mode plan|build
+      -p, --provider openai|anthropic
+          --model MODEL
+      -C, --cwd PATH
+          --resume ID|last
+      -h, --help
+      -v, --version
+    """
+  end
+end

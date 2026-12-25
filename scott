@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$DIR"
+ARGS=$(python3 -c 'import sys,json; print(json.dumps(sys.argv[1:]))' "$@")
+exec mix run -e "Scott.CLI.main($ARGS)"
