@@ -25,6 +25,7 @@ defmodule Scott.Agent.Loop do
       mode: mode,
       model: model,
       provider: provider,
+      provider_module: Keyword.get(opts, :provider_module),
       tools: tools,
       tool_ctx: tool_ctx,
       on_event: on_event
@@ -51,9 +52,8 @@ defmodule Scott.Agent.Loop do
 
     on_delta = fn text -> emit(state, %{type: :assistant_delta, content: text}) end
 
-    case Scott.LLM.Router.complete(request, config: state.config, on_delta: on_delta) do
+    case Scott.LLM.Router.complete(request, config: state.config, on_delta: on_delta, provider_module: state[:provider_module]) do
       {:ok, resp} ->
-
         assistant = Message.assistant(resp.content, resp.tool_calls)
         messages = state.messages ++ [assistant]
         emit(state, %{type: :assistant_done, content: resp.content || "", tool_calls: resp.tool_calls || [], stop_reason: resp.stop_reason})

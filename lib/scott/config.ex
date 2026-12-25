@@ -38,10 +38,17 @@ defmodule Scott.Config do
   def get(config, path) when is_list(path) do
     Enum.reduce(path, config, fn key, acc ->
       cond do
-        is_map(acc) -> Map.get(acc, key) || Map.get(acc, to_string(key))
+        is_map(acc) -> Map.get(acc, to_string(key)) || Map.get(acc, to_atom_key(key))
         true -> nil
       end
     end)
+  end
+
+  defp to_atom_key(k) when is_atom(k), do: k
+  defp to_atom_key(k) when is_binary(k) do
+    String.to_existing_atom(k)
+  rescue
+    _ -> nil
   end
 
   def mode(config), do: get(config, [:mode]) || "build"

@@ -6,11 +6,15 @@ defmodule Scott.LLM.Router do
     provider = request[:provider] || Scott.Config.provider(config)
 
     mod =
-      case provider do
-        "anthropic" -> Scott.LLM.Anthropic
-        "openai" -> Scott.LLM.OpenAICompat
-        "openai_compat" -> Scott.LLM.OpenAICompat
-        other -> {:error, {:unknown_provider, other}}
+      case Keyword.get(opts, :provider_module) do
+        nil ->
+          case provider do
+            "anthropic" -> Scott.LLM.Anthropic
+            "openai" -> Scott.LLM.OpenAICompat
+            "openai_compat" -> Scott.LLM.OpenAICompat
+            other -> {:error, {:unknown_provider, other}}
+          end
+        mod -> mod
       end
 
     case mod do

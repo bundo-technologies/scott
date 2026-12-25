@@ -43,7 +43,7 @@ defmodule Scott.Tools.Diff do
     Path.join(System.tmp_dir!(), "scott-#{name}-#{System.unique_integer([:positive])}")
   end
 
-  defp fallback(old, new) do
+  defp fallback(_old, new) do
     "--- old\n+++ new\n" <> String.slice(new, 0, 4000) <> if(String.length(new) > 4000, do: "\n...(truncated)", else: "")
   end
 end
