@@ -7,6 +7,29 @@ defmodule Scott.Agent.Loop do
   @max_context_messages 20
   @keep_last_messages 10
 
+  @doc """
+  Compacts a list of messages by summarizing older ones, keeping the system
+  message and the last N messages. Returns the compacted message list.
+  """
+  def compact_messages(messages) when is_list(messages) do
+    if length(messages) <= 2 do
+      messages
+    else
+      system = hd(messages)
+      msg_count = length(messages)
+      recent = Enum.drop(messages, max(msg_count - @keep_last_messages, 0))
+
+      to_summarize =
+        messages
+        |> Enum.drop(1)
+        |> Enum.take(max(msg_count - 1 - @keep_last_messages, 0))
+
+      summary = summarize_messages(to_summarize)
+
+      [system, Message.system("Context summary (earlier conversation): #{summary}")] ++ recent
+    end
+  end
+
   def run(messages, opts \\ []) do
     config = Keyword.fetch!(opts, :config)
     cwd = Keyword.get(opts, :cwd, File.cwd!())

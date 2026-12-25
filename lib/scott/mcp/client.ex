@@ -155,7 +155,15 @@ defmodule Scott.MCP.Client do
   end
 
   def handle_call({:server_tools, name}, _from, state) do
-    {:reply, {:ok, Map.get(state.discovered, name) || []}, state}
+    case Map.get(state.discovered, name) do
+      nil ->
+        tools = do_discover_tools(name, Map.get(state.servers, name) || %{})
+        new_state = %{state | discovered: Map.put(state.discovered, name, tools)}
+        {:reply, {:ok, tools}, new_state}
+
+      tools ->
+        {:reply, {:ok, tools}, state}
+    end
   end
 
   def handle_call(_request, _from, state), do: {:reply, {:error, :unknown_request}, state}

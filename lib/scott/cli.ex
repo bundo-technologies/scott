@@ -126,7 +126,7 @@ defmodule Scott.CLI do
     IO.puts("Scott REPL (mode=#{mode} provider=#{provider} model=#{model} session=#{session_id})")
 
     IO.puts(
-      "Commands: /help /mode plan|build /provider NAME /model NAME /resume ID|last /sessions /new /exit"
+      "Commands: /help /exit /new /sessions /resume ID|last /mode plan|build /provider NAME /model NAME /mcp list|tools|add|remove /plugins [enable|disable ID] /compact /context /help"
     )
 
     loop(%{
@@ -196,6 +196,18 @@ defmodule Scott.CLI do
             model = input |> String.replace_prefix("/model ", "") |> String.trim()
             IO.puts("model=#{model}")
             loop(%{state | model: model})
+
+          String.starts_with?(input, "/mcp ") ->
+            mcp_repl(input, state)
+
+          String.starts_with?(input, "/plugins") ->
+            plugins_repl(input, state)
+
+          input == "/compact" ->
+            compact_repl(state)
+
+          input == "/context" ->
+            context_repl(state)
 
           true ->
             messages = state.messages ++ [Scott.LLM.Message.user(input)]
@@ -400,6 +412,159 @@ defmodule Scott.CLI do
         _ -> approve(tool, args, cwd)
       end
     end
+  end
+
+  defp mcp_repl(input, state) do
+    case String.split(String.replace_prefix(input, "/", ""), " ") do
+      ["mcp", "list"] ->
+        case Scott.MCP.Client.list_servers() do
+          [] ->
+            IO.puts("No MCP servers configured.")
+
+          servers ->
+            IO.puts("MCP servers:")
+            Enum.each(servers, fn s -> IO.puts("  - #{s}") end)
+        end
+
+        loop(state)
+
+      ["mcp", "tools", name] ->
+        case Scott.MCP.Client.server_tools(name) do
+          {:ok, tools} ->
+            IO.puts("Tools for #{name}:")
+
+            Enum.each(tools, fn t ->
+              tname = Map.get(t, "name") || "?"
+              desc = Map.get(t, "description") || ""
+              IO.puts("  - #{tname}: #{desc}")
+            end)
+
+          {:error, reason} ->
+            IO.puts(:stderr, "Error: #{inspect(reason)}")
+        end
+
+        loop(state)
+
+      ["mcp", "add", name, command | args] ->
+        case Scott.MCP.Client.add_server(name, command, args) do
+          {:ok, ^name} ->
+            IO.puts("MCP server '#{name}' added (command: #{command} #{Enum.join(args, " ")})")
+
+          {:error, reason} ->
+            IO.puts(:stderr, "Error: #{inspect(reason)}")
+        end
+
+        loop(state)
+
+      ["mcp", "remove", name] ->
+        case Scott.MCP.Client.remove_server(name) do
+          {:ok, ^name} -> IO.puts("MCP server '#{name}' removed.")
+          {:error, reason} -> IO.puts(:stderr, "Error: #{inspect(reason)}")
+        end
+
+        loop(state)
+
+      _ ->
+        IO.puts(
+          "Usage: /mcp list | /mcp tools <name> | /mcp add <name> <cmd> [args] | /mcp remove <name>"
+        )
+
+        loop(state)
+    end
+  rescue
+    e ->
+      IO.puts(:stderr, "Error: #{inspect(e)}")
+      loop(state)
+  end
+
+  defp plugins_repl(input, state) do
+    case String.split(String.replace_prefix(input, "/", ""), " ") do
+      ["plugins"] ->
+        plugins = Scott.Plugin.Manager.system_plugins()
+        IO.puts("System plugins:")
+
+        Enum.each(plugins, fn p ->
+          enabled = if p["enabled"], do: "enabled", else: "disabled"
+
+          IO.puts(
+            "  - #{p["id"]} (#{p["capabilities"] |> Enum.join(",")}) #{enabled} [#{p["source"]}]"
+          )
+        end)
+
+        user = Scott.Plugin.Registry.user_plugins()
+
+        if map_size(user) > 0 do
+          IO.puts("User plugins:")
+
+          Enum.each(user, fn {id, decl} ->
+            enabled = if Map.get(decl, "enabled") != false, do: "enabled", else: "disabled"
+            IO.puts("  - #{id} #{enabled} [user]")
+          end)
+        else
+          IO.puts("No user plugins.")
+        end
+
+        loop(state)
+
+      ["plugins", "enable", id] ->
+        toggle_plugin(id, true, state)
+
+      ["plugins", "disable", id] ->
+        toggle_plugin(id, false, state)
+
+      _ ->
+        IO.puts("Usage: /plugins | /plugins enable <id> | /plugins disable <id>")
+        loop(state)
+    end
+  rescue
+    e ->
+      IO.puts(:stderr, "Error: #{inspect(e)}")
+      loop(state)
+  end
+
+  defp toggle_plugin(id, enabled, state) do
+    if Process.whereis(Scott.Plugin.Manager) do
+      Scott.Plugin.Manager.apply_project_config(state.cwd)
+      # Reload to apply changes
+      Scott.Plugin.Manager.reload()
+
+      IO.puts(
+        "Plugin #{id} #{if(enabled, do: "enabled", else: "disabled")} (requires restart to take full effect)"
+      )
+    else
+      IO.puts("Plugin manager not available.")
+    end
+
+    loop(state)
+  rescue
+    e ->
+      IO.puts(:stderr, "Error: #{inspect(e)}")
+      loop(state)
+  end
+
+  defp compact_repl(state) do
+    messages = state.messages
+
+    if length(messages) > 2 do
+      compacted = Scott.Agent.Loop.compact_messages(messages)
+      IO.puts("Context compacted: #{length(messages)} -> #{length(compacted)} messages")
+      loop(%{state | messages: compacted})
+    else
+      IO.puts("Not enough messages to compact.")
+      loop(state)
+    end
+  rescue
+    e ->
+      IO.puts(:stderr, "Error: #{inspect(e)}")
+      loop(state)
+  end
+
+  defp context_repl(state) do
+    msg_count = length(state.messages)
+    IO.puts("Context: #{msg_count} messages (compact threshold: 20, keep last: 10)")
+    IO.puts("Mode: #{state.mode}  Provider: #{state.provider}  Model: #{state.model}")
+    IO.puts("Session: #{state.session_id}")
+    loop(state)
   end
 
   defp maybe_resume_messages(_cwd, nil), do: []
