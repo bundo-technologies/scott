@@ -11,7 +11,7 @@ defmodule Scott.Tools.Registry do
     Scott.Tools.Bash
   ]
 
-  def specs, do: Enum.map(modules(), & &1.spec())
+  def specs, do: Enum.map(modules(), & &1.spec()) ++ mcp_specs()
 
   def specs_for_mode("plan") do
     allowed = MapSet.new(~w(read_file list_dir glob grep))
@@ -21,29 +21,63 @@ defmodule Scott.Tools.Registry do
   def specs_for_mode(_), do: specs()
 
   def execute(name, args, ctx) do
-    case Enum.find(modules(), fn t -> t.spec().name == name end) do
+    case mcp_server_tool?(name) do
+      {server, tool_name} ->
+        mcp_args = Map.new(args, fn {k, v} -> {to_string(k), v} end)
+        mcp_args = Map.put(mcp_args, "tool_name", tool_name)
+
+        case Scott.Permissions.allowed?(name, mcp_args, ctx) do
+          :allow -> Scott.MCP.Client.call_tool(server, tool_name, mcp_args)
+          {:deny, reason} -> {:error, reason}
+        end
+
       nil ->
-        # Fallback to MCP plugin: forward the tool name as `tool_name` in args.
-        case find_mcp_module() do
+        case Enum.find(modules(), fn t -> t.spec().name == name end) do
           nil ->
-            {:error, "unknown tool: #{name}"}
+            # Fallback to MCP plugin: forward the tool name as `tool_name` in args.
+            case find_mcp_module() do
+              nil ->
+                {:error, "unknown tool: #{name}"}
 
-          mcp_mod ->
-            mcp_args = Map.new(args, fn {k, v} -> {to_string(k), v} end)
-            mcp_args = Map.put(mcp_args, "tool_name", name)
+              mcp_mod ->
+                mcp_args = Map.new(args, fn {k, v} -> {to_string(k), v} end)
+                mcp_args = Map.put(mcp_args, "tool_name", name)
 
-            case Scott.Permissions.allowed?(name, mcp_args, ctx) do
-              :allow -> mcp_mod.execute(mcp_args, ctx)
+                case Scott.Permissions.allowed?(name, mcp_args, ctx) do
+                  :allow -> mcp_mod.execute(mcp_args, ctx)
+                  {:deny, reason} -> {:error, reason}
+                end
+            end
+
+          tool ->
+            case Scott.Permissions.allowed?(name, args, ctx) do
+              :allow -> tool.execute(args || %{}, ctx)
               {:deny, reason} -> {:error, reason}
             end
         end
-
-      tool ->
-        case Scott.Permissions.allowed?(name, args, ctx) do
-          :allow -> tool.execute(args || %{}, ctx)
-          {:deny, reason} -> {:error, reason}
-        end
     end
+  end
+
+  defp mcp_server_tool?(name) when is_binary(name) do
+    case String.split(name, "__", parts: 3) do
+      ["mcp", server, tool_name] when is_binary(server) and is_binary(tool_name) ->
+        {server, tool_name}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp mcp_server_tool?(_), do: nil
+
+  defp mcp_specs do
+    case Scott.MCP.Client.tool_specs() do
+      {:ok, specs} -> specs
+      {:error, _} -> []
+      _ -> []
+    end
+  rescue
+    _ -> []
   end
 
   defp find_mcp_module do

@@ -5,7 +5,6 @@ defmodule Scott.Plugins.MCP do
   @impl Scott.Plugin
   def manifest, do: %{name: "mcp", version: "0.1.0", capabilities: [:tool]}
 
-  @impl Scott.Plugin
   def spec,
     do: %{
       name: "mcp",
@@ -24,7 +23,6 @@ defmodule Scott.Plugins.MCP do
       }
     }
 
-  @impl Scott.Plugin
   def execute(args, _ctx) do
     tool_name = args["tool_name"] || args[:tool_name]
     arguments = args["arguments"] || args[:arguments] || %{}

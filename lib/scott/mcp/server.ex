@@ -6,12 +6,7 @@ defmodule Scott.MCP.Server do
   @type state :: %{
           name: String.t(),
           command: String.t(),
-          args: [String.t()],
-          port: port(),
-          next_id: non_neg_integer(),
-          pending: %{non_neg_integer() => {pid(), reference()}},
-          tools: [map()],
-          initialized: boolean()
+          args: [String.t()]
         }
 
   def start_link(name, command, args) do
@@ -32,204 +27,119 @@ defmodule Scott.MCP.Server do
 
   @impl true
   def init({name, command, args}) do
-    port =
-      case Port.open({:spawn, command_string(command, args)}, [:binary, :stream]) do
-        {:ok, port} -> port
-        {:error, reason} -> {:stop, reason}
-      end
-
-    state = %{
-      name: name,
-      command: command,
-      args: args,
-      port: port,
-      next_id: 1,
-      pending: %{},
-      tools: [],
-      initialized: false
-    }
-
-    Process.flag(:trap_exit, true)
-    {:ok, state}
+    {:ok, %{name: name, command: command, args: args}}
   end
 
   @impl true
   def handle_call({:list_tools}, _from, state) do
-    state = ensure_initialized(state)
+    # Send initialize + tools/list in one process invocation.
+    init_payload =
+      JSON.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => 1,
+        "method" => "initialize",
+        "params" => %{"protocolVersion" => "2024-11-05", "capabilities" => %{}}
+      })
 
-    if state.initialized do
-      {:reply, {:ok, state.tools}, state}
-    else
-      {:reply, {:error, "MCP server not initialized"}, state}
+    list_payload =
+      JSON.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => 2,
+        "method" => "tools/list",
+        "params" => %{}
+      })
+
+    case System.cmd(state.command, state.args ++ [init_payload, list_payload],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        responses = parse_responses(output)
+
+        case find_response(responses, 2) do
+          {:ok, %{"result" => %{"tools" => tools}}} when is_list(tools) ->
+            {:reply, {:ok, tools}, state}
+
+          {:ok, _} ->
+            {:reply, {:ok, []}, state}
+
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      {output, code} ->
+        {:reply, {:error, "server exited with code #{code}: #{output}"}, state}
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
   end
 
   def handle_call({:call_tool, tool_name, arguments}, _from, state) do
-    state = ensure_initialized(state)
-
-    if not state.initialized do
-      {:reply, {:error, "MCP server not initialized"}, state}
-    else
-      id = state.next_id
-      ref = make_ref()
-
-      payload = %{
+    init_payload =
+      JSON.encode!(%{
         "jsonrpc" => "2.0",
-        "id" => id,
+        "id" => 1,
+        "method" => "initialize",
+        "params" => %{"protocolVersion" => "2024-11-05", "capabilities" => %{}}
+      })
+
+    call_payload =
+      JSON.encode!(%{
+        "jsonrpc" => "2.0",
+        "id" => 2,
         "method" => "tools/call",
         "params" => %{"name" => tool_name, "arguments" => arguments || %{}}
-      }
+      })
 
-      state =
-        %{
-          state
-          | next_id: id + 1,
-            pending: Map.put(state.pending, id, {self(), ref})
-        }
+    case System.cmd(state.command, state.args ++ [init_payload, call_payload],
+           stderr_to_stdout: true
+         ) do
+      {output, 0} ->
+        responses = parse_responses(output)
 
-      send_request(state.port, payload)
+        case find_response(responses, 2) do
+          {:ok, result} ->
+            {:reply, {:ok, result}, state}
 
-      {:reply, await_response(ref, 30_000), %{state | pending: state.pending}}
+          {:error, reason} ->
+            {:reply, {:error, reason}, state}
+        end
+
+      {output, code} ->
+        {:reply, {:error, "server exited with code #{code}: #{output}"}, state}
+
+      {:error, reason} ->
+        {:reply, {:error, reason}, state}
     end
-  end
-
-  @impl true
-  def handle_info({:data, port, data}, state) when port == state.port do
-    lines = String.split(data, "\n") |> Enum.reject(&(&1 == ""))
-
-    Enum.each(lines, fn line ->
-      case JSON.decode(line) do
-        {:ok, response} -> handle_response(state, response)
-        :error -> :ok
-      end
-    end)
-
-    {:noreply, state}
-  end
-
-  def handle_info({:exit, port, _reason}, state) when port == state.port do
-    {:stop, :normal, state}
-  end
-
-  def handle_info({:EXIT, port, _reason}, state) when port == state.port do
-    {:stop, :normal, state}
-  end
-
-  def handle_info({:PORT, port, {:exit_status, _status}}, state) when port == state.port do
-    {:stop, :normal, state}
   end
 
   def handle_info(_info, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_reason, state) do
-    Port.close(state.port)
-    :ok
-  end
+  def terminate(_reason, state), do: :ok
 
   # Internal
 
-  defp ensure_initialized(state) do
-    if state.initialized, do: state, else: do_initialize(state)
+  defp parse_responses(output) do
+    output
+    |> String.split("\n")
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.map(fn line ->
+      case JSON.decode(line) do
+        {:ok, resp} -> resp
+        :error -> nil
+      end
+    end)
+    |> Enum.reject(&is_nil/1)
   end
 
-  defp do_initialize(state) do
-    payload = %{
-      "jsonrpc" => "2.0",
-      "id" => state.next_id,
-      "method" => "initialize",
-      "params" => %{
-        "protocolVersion" => "2024-11-05",
-        "capabilities" => %{"roots" => %{"listChanged" => false}, "sampling" => %{}},
-        "clientInfo" => %{"name" => "scott", "version" => "0.1.0"}
-      }
-    }
-
-    id = state.next_id
-    ref = make_ref()
-
-    state =
-      %{
-        state
-        | next_id: id + 1,
-          pending: Map.put(state.pending, id, {self(), ref})
-      }
-
-    send_request(state.port, payload)
-
-    case await_response(ref, 10_000) do
-      {:ok, %{"result" => _result}} ->
-        state = %{state | initialized: true}
-
-        # List tools after initialize.
-        case do_list_tools(state) do
-          {:ok, tools} -> {:ok, %{state | tools: tools}}
-          {:error, _} -> {:ok, state}
-        end
-
-      {:error, _} ->
-        {:ok, state}
-    end
-  end
-
-  defp do_list_tools(state) do
-    id = state.next_id
-    ref = make_ref()
-    payload = %{"jsonrpc" => "2.0", "id" => id, "method" => "tools/list", "params" => %{}}
-
-    state =
-      %{
-        state
-        | next_id: id + 1,
-          pending: Map.put(state.pending, id, {self(), ref})
-      }
-
-    send_request(state.port, payload)
-
-    case await_response(ref, 10_000) do
-      {:ok, %{"result" => %{"tools" => tools}}} when is_list(tools) ->
-        {:ok, tools}
-
-      _ ->
-        {:error, :no_tools}
-    end
-  end
-
-  defp handle_response(state, %{"id" => id} = response) do
-    case Map.fetch(state.pending, id) do
-      {:ok, {caller, ref}} ->
-        send(caller, {ref, response})
-        %{state | pending: Map.delete(state.pending, id)}
-
-      :error ->
-        state
-    end
-  end
-
-  defp handle_response(state, _response), do: state
-
-  defp command_string(command, args) do
-    [command | args] |> Enum.join(" ")
-  end
-
-  defp send_request(port, payload) do
-    line = JSON.encode!(payload) <> "\n"
-    Port.send(port, {:data, line})
-  end
-
-  defp await_response(ref, timeout) do
-    receive do
-      {^ref, %{"error" => error}} ->
-        {:error, error}
-
-      {^ref, %{"result" => result}} ->
-        {:ok, %{"result" => result}}
-
-      {^ref, response} ->
-        {:ok, response}
-    after
-      timeout ->
-        {:error, :timeout}
+  defp find_response(responses, id) do
+    case Enum.find(responses, fn
+           %{"id" => ^id} -> true
+           _ -> false
+         end) do
+      nil -> {:error, "no response for id #{id}"}
+      response -> {:ok, response}
     end
   end
 end

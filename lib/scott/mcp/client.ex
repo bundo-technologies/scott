@@ -9,9 +9,15 @@ defmodule Scott.MCP.Client do
           enabled: boolean()
         }
 
+  @type tool_spec :: %{
+          name: String.t(),
+          description: String.t(),
+          input_schema: map()
+        }
+
   @doc """
   Starts the MCP client. Servers persisted in ~/.config/scott/mcp.json are
-  lazily connected on first use.
+  lazily connected on first use. Tools are discovered on boot and cached.
   """
   def start_link(opts \\ []) do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -47,6 +53,27 @@ defmodule Scott.MCP.Client do
   end
 
   @doc """
+  Discovers tools from all configured MCP servers and returns specs.
+  """
+  def discover_all_tools do
+    GenServer.call(__MODULE__, :discover_all_tools, 15_000)
+  end
+
+  @doc """
+  Returns all discovered MCP tool specs formatted as Scott tool specs.
+  """
+  def tool_specs do
+    GenServer.call(__MODULE__, :tool_specs, 5_000)
+  end
+
+  @doc """
+  Returns discovered tools for a given server name.
+  """
+  def server_tools(name) do
+    GenServer.call(__MODULE__, {:server_tools, name}, 5_000)
+  end
+
+  @doc """
   Calls a tool on an MCP server.
   """
   def call_tool(name, tool_name, arguments, timeout \\ 30_000) do
@@ -59,7 +86,7 @@ defmodule Scott.MCP.Client do
     config = Scott.Config.load_mcp_config()
     servers = Map.get(config, "servers") || %{}
 
-    {:ok, %{servers: servers}}
+    {:ok, %{servers: servers, discovered: %{}}}
   end
 
   @impl true
@@ -98,6 +125,39 @@ defmodule Scott.MCP.Client do
     {:reply, Map.keys(state.servers) |> Enum.sort(), state}
   end
 
+  def handle_call(:discover_all_tools, _from, state) do
+    config = Scott.Config.load_mcp_config()
+    servers = Map.get(config, "servers") || %{}
+
+    new_state =
+      Enum.reduce(servers, %{state | discovered: %{}}, fn {name, cfg}, acc ->
+        case Map.get(cfg, "enabled") do
+          true ->
+            tools = do_discover_tools(name, cfg)
+            %{acc | discovered: Map.put(acc.discovered, name, tools)}
+
+          _ ->
+            acc
+        end
+      end)
+
+    {:reply, {:ok, Map.values(new_state.discovered) |> List.flatten()}, new_state}
+  end
+
+  def handle_call(:tool_specs, _from, state) do
+    specs =
+      state.discovered
+      |> Map.values()
+      |> List.flatten()
+      |> Enum.map(&mcp_tool_spec/1)
+
+    {:reply, {:ok, specs}, state}
+  end
+
+  def handle_call({:server_tools, name}, _from, state) do
+    {:reply, {:ok, Map.get(state.discovered, name) || []}, state}
+  end
+
   def handle_call(_request, _from, state), do: {:reply, {:error, :unknown_request}, state}
 
   defp ensure_server(name) do
@@ -120,5 +180,37 @@ defmodule Scott.MCP.Client do
       _pid ->
         :ok
     end
+  end
+
+  defp do_discover_tools(name, _cfg) do
+    ensure_server(name)
+
+    case Scott.MCP.Server.list_tools(name, 10_000) do
+      {:ok, tools} when is_list(tools) ->
+        Enum.map(tools, fn t ->
+          %{
+            "server" => name,
+            "name" => Map.get(t, "name") || Map.get(t, :name) || "unknown",
+            "description" => Map.get(t, "description") || Map.get(t, :description) || "",
+            "input_schema" => Map.get(t, "inputSchema") || Map.get(t, :input_schema) || %{}
+          }
+        end)
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  defp mcp_tool_spec(tool) do
+    server = tool["server"] || tool[:server]
+    mcp_name = tool["name"] || tool[:name] || "unknown"
+    description = tool["description"] || tool[:description] || ""
+    input_schema = tool["input_schema"] || tool[:input_schema] || %{}
+
+    %{
+      name: "mcp__#{server}__#{mcp_name}",
+      description: description,
+      input_schema: input_schema
+    }
   end
 end
