@@ -7,13 +7,7 @@ defmodule Scott.LLM.Router do
 
     mod =
       case Keyword.get(opts, :provider_module) do
-        nil ->
-          case provider do
-            "anthropic" -> Scott.LLM.Anthropic
-            "openai" -> Scott.LLM.OpenAICompat
-            "openai_compat" -> Scott.LLM.OpenAICompat
-            other -> {:error, {:unknown_provider, other}}
-          end
+        nil -> resolve_provider(provider)
         mod -> mod
       end
 
@@ -22,4 +16,29 @@ defmodule Scott.LLM.Router do
       mod -> mod.complete(request, Keyword.put(opts, :config, config))
     end
   end
+
+  defp resolve_provider(provider) do
+    plugin = if Process.whereis(Scott.Plugin.Registry), do: Scott.Plugin.Registry.lookup(:llm_provider, normalize_provider(provider)), else: :error
+    case plugin do
+      {:ok, mod} -> mod
+      _ ->
+        case provider do
+          "anthropic" -> Scott.LLM.Anthropic
+          "openai" -> Scott.LLM.OpenAICompat
+          "openai_compat" -> Scott.LLM.OpenAICompat
+          other -> {:error, {:unknown_provider, other}}
+        end
+    end
+  rescue
+    _ -> case provider do
+      "anthropic" -> Scott.LLM.Anthropic
+      "openai" -> Scott.LLM.OpenAICompat
+      "openai_compat" -> Scott.LLM.OpenAICompat
+      other -> {:error, {:unknown_provider, other}}
+    end
+  end
+
+  defp normalize_provider("openai"), do: "openai_compat"
+  defp normalize_provider("openai_compat"), do: "openai_compat"
+  defp normalize_provider(name), do: name
 end
