@@ -150,7 +150,3 @@ mix compile
 - TUI ainda está em evolução (layout/render e UX de diff podem melhorar).
 - Streaming e eventos estão implementados, mas ainda há espaço para UX mais rica (painéis, MarkdownViewer/DiffViewer completo).
 - Sem suíte de testes ampla ainda (prioridade próxima).
-
-## Nome
-
-Scott é um projeto experimental inspirado nas ideias do OpenCode e do Claude Code, com implementação própria em Elixir.
