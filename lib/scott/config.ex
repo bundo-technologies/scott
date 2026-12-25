@@ -70,6 +70,18 @@ defmodule Scott.Config do
     Map.get(perms, tool) || Map.get(perms, to_string(tool)) || "ask"
   end
 
+  def global_path, do: Path.join([System.user_home!(), ".config", "scott", "config.json"])
+  def internal_plugins_path, do: Path.join([System.user_home!(), ".config", "scott", "internal", "plugins.json"])
+  def project_path(cwd), do: Path.join([cwd, ".scott", "config.json"])
+
+  def load_internal_plugins do
+    read_json(internal_plugins_path())
+  end
+
+  def user_plugins(config) do
+    get(config, ["userPlugins"]) || %{}
+  end
+
   def put(config, path, value) when is_list(path) do
     put_in_path(config, Enum.map(path, &to_string_key/1), value)
   end

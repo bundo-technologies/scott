@@ -19,18 +19,73 @@ defmodule Scott.Plugin.Manager do
     GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
-  @impl true
-  def init(_opts) do
-    Enum.each(@builtin, &register_module/1)
-    {:ok, %{loaded: @builtin}}
+  def reload do
+    GenServer.call(__MODULE__, :reload)
   end
 
-  defp register_module(mod) do
-    if Code.ensure_loaded?(mod) and function_exported?(mod, :manifest, 0) do
-      manifest = mod.manifest()
-      Enum.each(manifest[:capabilities] || [], fn cap ->
-        Scott.Plugin.Registry.register(cap, manifest[:name], mod)
-      end)
+  @impl true
+  def init(_opts) do
+    state = load_and_register()
+    {:ok, state}
+  end
+
+  @impl true
+  def handle_call(:reload, _from, _state) do
+    {:reply, :ok, load_and_register()}
+  end
+
+  defp load_and_register do
+    internal = Scott.Config.load_internal_plugins()
+    internal_plugins = internal["plugins"] || %{}
+    global = Scott.Config.load(System.user_home!(), %{})
+    global_user = Scott.Config.user_plugins(global)
+
+    ensure_internal_file(internal_plugins)
+
+    Enum.each(@builtin, fn mod ->
+      if Code.ensure_loaded?(mod) and function_exported?(mod, :manifest, 0) do
+        manifest = mod.manifest()
+        name = manifest[:name]
+        enabled = internal_enabled?(internal_plugins, name)
+        if enabled do
+          Enum.each(manifest[:capabilities] || [], fn cap ->
+            Scott.Plugin.Registry.register(cap, name, mod)
+          end)
+        end
+      end
+    end)
+
+    # User plugins are declared (not dynamically code-loaded yet).
+    # We store declarations for future loader/inspection.
+    Scott.Plugin.Registry.put_user_plugins(global_user)
+
+    %{loaded: @builtin, internal: internal_plugins, user_plugins: global_user}
+  end
+
+  defp internal_enabled?(internal_plugins, name) do
+    case Map.get(internal_plugins, name) do
+      %{"enabled" => false} -> false
+      %{ "enabled" => false } -> false
+      _ -> true
     end
+  end
+
+  defp ensure_internal_file(internal_plugins) do
+    path = Scott.Config.internal_plugins_path()
+    if not File.exists?(path) do
+      plugins =
+        @builtin
+        |> Enum.filter(fn mod -> Code.ensure_loaded?(mod) and function_exported?(mod, :manifest, 0) end)
+        |> Map.new(fn mod ->
+          m = mod.manifest()
+          {m[:name], %{"enabled" => true, "builtin" => true, "capabilities" => Enum.map(m[:capabilities] || [], &to_string/1)}}
+        end)
+        |> Map.merge(internal_plugins)
+
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, JSON.encode!(%{"version" => 1, "plugins" => plugins}))
+    end
+  rescue
+    _ -> :ok
   end
 end
