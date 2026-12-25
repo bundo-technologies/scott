@@ -11,12 +11,15 @@ It runs in the terminal, talks to LLMs, and uses local tools to read, search, ed
 ## What works today
 
 - **Interfaces**: `run` (one-shot), `repl` (interactive), and `tui` (terminal UI powered by TermUI).
-- **Providers**: OpenAI-compatible and Anthropic (streaming).
-- **Tools**: `read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`, `bash`.
+- **Providers**: OpenAI-compatible and Anthropic (streaming), plus named custom providers.
+- **Tools**: `read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`, `bash`, and **MCP** (Model Context Protocol) tools exposed as native LLM tools.
 - **Modes**: `plan` (read/analyze only) and `build` (edits/commands with permissions).
 - **Permissions**: `allow/ask/deny` per tool; interactive approvals can be saved as `always`.
 - **Project context**: loads `AGENTS.md` and `SCOTT.md` (from current directory upward).
 - **Sessions**: stores local JSON history (`.scott/sessions/...`) and supports `--resume`.
+- **Auth**: `~/.config/scott/auth.json` (chmod 0600) for provider API keys, separate from project config.
+- **Token usage**: tracked per session (`:token_usage` events, shown in `/context`).
+- **Context compaction**: automatic summarization when history exceeds 20 messages.
 
 ## Requirements
 
@@ -42,14 +45,23 @@ mix compile
 
 REPL commands:
 
-- `/help`
-- `/mode plan|build`
-- `/provider openai|anthropic`
-- `/model NAME`
-- `/sessions`
-- `/resume ID|last`
-- `/new`
-- `/exit`
+- `/help` — show commands
+- `/exit` or `/quit` — leave REPL
+- `/new` — start a new session
+- `/sessions` — list saved sessions
+- `/resume ID|last` — resume a session
+- `/mode plan|build` — switch mode
+- `/provider NAME` — switch provider (openai, anthropic, or custom)
+- `/model NAME` — set model
+- `/mcp list` — list configured MCP servers
+- `/mcp tools <name>` — list tools from an MCP server
+- `/mcp add <name> <cmd> [args]` — add an MCP server (stdio)
+- `/mcp remove <name>` — remove an MCP server
+- `/plugins` — list system and user plugins
+- `/plugins enable <id>` — enable a plugin
+- `/plugins disable <id>` — disable a plugin
+- `/compact` — manually compact conversation context
+- `/context` — show session context and token usage
 
 ### One-shot
 
@@ -64,11 +76,70 @@ REPL commands:
 ```
 
 Basic keys: `Enter` send, `Esc` quit, `PgUp/PgDn` scroll.  
-Permission prompt: `y` allow, `n` deny, `a` allow and save.
+Permission prompt: `y` allow, `n` deny, `a` allow and save.  
+Code blocks are highlighted visually.
+
+### Auth / Providers
+
+API keys are stored separately in `~/.config/scott/auth.json` (chmod 0600), never in project config.
+
+```bash
+./scott auth status          # show which providers have keys
+./scott auth set openai sk-...   # save an API key
+./scott provider list          # list providers and key status
+./scott provider use anthropic   # set default provider
+```
+
+Environment variables still work and take precedence over config files:
+
+```bash
+export SCOTT_PROVIDER=openai
+export SCOTT_OPENAI_BASE_URL="https://api.openai.com/v1"
+export SCOTT_OPENAI_API_KEY="..."
+export SCOTT_OPENAI_MODEL="gpt-4.1-mini"
+```
+
+### Custom (named) providers
+
+Add named providers in `~/.config/scott/config.json`:
+
+```json
+{
+  "default_provider": "mygw",
+  "providers": {
+    "mygw": {
+      "type": "openai_compat",
+      "base_url": "https://meu-gateway/v1",
+      "model": "meu-modelo"
+    },
+    "anthropic": {
+      "type": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "model": "claude-sonnet-4-20250514"
+    }
+  }
+}
+```
+
+Then use `./scott provider use mygw` or `--provider mygw`.  
+Save the key with `./scott auth set mygw <key>`.
+
+### MCP (Model Context Protocol)
+
+Connect Scott to external MCP servers (stdio). Each MCP tool becomes a native LLM tool callable by name `mcp__<server>__<tool>`.
+
+```bash
+./scott mcp add myserver python3 /path/to/mcp_server.py
+./scott mcp list
+./scott mcp tools myserver
+./scott mcp remove myserver
+```
+
+MCP server config is persisted in `~/.config/scott/mcp.json` (chmod 0600).
 
 ## Configuration
 
-Scott merges config in this order (highest priority last): defaults -> global -> project -> env -> flags.
+Scott merges config in this order (highest priority last): defaults -> global -> project -> auth -> env -> flags.
 
 ### Environment variables
 
@@ -100,14 +171,22 @@ export SCOTT_MODEL="..."
 ### Config files
 
 - Global: `~/.config/scott/config.json`
-- Project: `.scott/config.json` (in the project root)
+- Project: `.scott/config.json` (in the project root; overrides global)
+- Auth (keys only): `~/.config/scott/auth.json` (chmod 0600)
+- MCP servers: `~/.config/scott/mcp.json` (chmod 0600)
 
-Example:
+Example global config:
 
 ```json
 {
-  "provider": "openai",
+  "default_provider": "openai",
   "mode": "build",
+  "providers": {
+    "openai": {
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4.1-mini"
+    }
+  },
   "permissions": {
     "read_file": "allow",
     "list_dir": "allow",
@@ -131,26 +210,28 @@ Example:
 
 Scott is moving to a plugin-first architecture:
 
-- **System plugins** (built-in Scott modules): providers, tools, store, context, UI (`ui.cli`, `ui.repl`, `ui.tui`).
+- **System plugins** (built-in Scott modules): providers, tools, store, context, UI (`ui.cli`, `ui.repl`, `ui.tui`), MCP.
   - Internal state: `~/.config/scott/internal/plugins.json`
 - **User plugins** (declared by user): global + project config.
   - Global: `~/.config/scott/config.json` (`userPlugins`)
   - Project: `.scott/config.json` (`userPlugins`, overrides global)
 
-User plugin code loading is intentionally restricted for now (declaration/validation scaffold only).
+User plugin code loading is intentionally restricted: only `trusted: true` + an existing module implementing `manifest/0` is loaded. No arbitrary file execution by default.
 
 ## Project structure
 
 ```text
 lib/scott/
-  agent/      # agent loop and prompt
-  llm/        # provider implementations
-  tools/      # tool implementations
-  session/    # session state and JSON persistence
-  tui/        # TermUI interface
+  agent/      # agent loop, prompt, token usage tracking
+  llm/        # provider implementations (router, openai_compat, anthropic)
+  mcp/        # MCP client and stdio server
+  tools/      # tool implementations + registry
   plugin/     # plugin registry/manager/manifest/loader
   plugins/    # built-in system plugin wrappers
+  session/    # session state and JSON persistence
+  tui/        # TermUI interface
   cli.ex      # CLI/REPL/TUI entrypoint
+  config.ex   # config loading (global/project/auth/env)
 ```
 
 ## Development
@@ -163,5 +244,5 @@ mix compile
 ## Current limitations
 
 - TUI is still evolving (layout/render and diff UX can improve).
+- MCP persistent connections work via stdio Port; stateful MCP sessions are best-effort.
 - Streaming/events are implemented, but richer UX (panels, full MarkdownViewer/DiffViewer integration) is still pending.
-- Test coverage is still small (next priority).
