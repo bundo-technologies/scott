@@ -100,11 +100,18 @@ defmodule Scott.TUI.App do
     {input, messages} = TextInput.update(event, state.input)
     state = %{state | input: input}
 
-    Enum.reduce(messages, state, fn
-      {:submit, value}, acc -> submit(value, acc)
-      {:changed, _}, acc -> acc
-      _, acc -> acc
-    end)
+    result =
+      Enum.reduce(messages, state, fn
+        {:submit, value}, acc -> submit(value, acc)
+        {:changed, _}, acc -> acc
+        _, acc -> acc
+      end)
+
+    cond do
+      result == :quit -> {state, [Command.shutdown()]}
+      is_map(result) -> result
+      true -> result
+    end
   end
 
   def update({:permission_answer, answer}, %{pending_permission: p} = state) when not is_nil(p) do
@@ -285,36 +292,138 @@ defmodule Scott.TUI.App do
   defp submit(value, state) do
     prompt = String.trim(value)
 
-    if prompt == "" do
-      state
-    else
-      messages = state.messages ++ [%{role: "user", content: prompt}]
-      app = self()
-
-      ctx = %{
-        cwd: state.cwd,
-        config: state.config,
-        mode: state.mode,
-        model: state.model,
-        provider: state.provider,
-        app: app
-      }
-
-      cmd =
-        Command.async(fn -> run_agent(messages, ctx) end, fn result -> {:agent_result, result} end)
-
-      state = %{
+    cond do
+      prompt == "" ->
         state
-        | input: TextInput.init(placeholder: "Ask Scott..."),
-          messages: messages,
-          busy: true,
-          status: "thinking...",
-          tool_log: [],
-          partial: ""
-      }
 
-      {refresh_viewport(state), [cmd]}
+      String.starts_with?(prompt, "/") ->
+        run_tui_command(prompt, state)
+
+      true ->
+        run_prompt(prompt, state)
     end
+  end
+
+  defp run_prompt(prompt, state) do
+    messages = state.messages ++ [%{role: "user", content: prompt}]
+    app = self()
+
+    ctx = %{
+      cwd: state.cwd,
+      config: state.config,
+      mode: state.mode,
+      model: state.model,
+      provider: state.provider,
+      app: app
+    }
+
+    cmd =
+      Command.async(fn -> run_agent(messages, ctx) end, fn result -> {:agent_result, result} end)
+
+    state = %{
+      state
+      | input: TextInput.init(placeholder: "Ask Scott..."),
+        messages: messages,
+        busy: true,
+        status: "thinking...",
+        tool_log: [],
+        partial: ""
+    }
+
+    {refresh_viewport(state), [cmd]}
+  end
+
+  defp run_tui_command("/exit" <> _, _state), do: :quit
+
+  defp run_tui_command("/quit" <> _, _state), do: :quit
+
+  defp run_tui_command("/clear" <> _, state) do
+    %{state | messages: [], tool_log: [], status: "ready", diff_view: nil}
+  end
+
+  defp run_tui_command("/help" <> _, state) do
+    msg = [
+      %{
+        role: "assistant",
+        content:
+          "Commands: /exit /clear /sessions /resume last|ID /mode plan|build /provider NAME /model NAME /help"
+      }
+    ]
+
+    %{state | messages: state.messages ++ msg, status: "ready"}
+  end
+
+  defp run_tui_command("/sessions" <> _, state) do
+    sessions =
+      case Scott.Session.StoreJSON.resolve().list(state.cwd) do
+        [] ->
+          "No saved sessions."
+
+        list ->
+          Enum.map_join(list, "\n", fn s ->
+            id = s["id"] || s[:id] || "?"
+            updated = s["updated_at"] || s[:updated_at] || ""
+            "  #{id}  #{updated}"
+          end)
+      end
+
+    msg = [%{role: "assistant", content: "Sessions:\n#{sessions}"}]
+    %{state | messages: state.messages ++ msg, status: "ready"}
+  end
+
+  defp run_tui_command("/resume " <> rest, state) do
+    id = String.trim(rest)
+    id = if id == "last", do: "last", else: id
+
+    messages =
+      case load_resume(state.cwd, id) do
+        [] -> []
+        msgs -> msgs
+      end
+
+    %{
+      state
+      | session_id: if(id == "last", do: state.session_id, else: id),
+        messages: messages,
+        status: "ready",
+        diff_view: nil
+    }
+  end
+
+  defp run_tui_command("/mode " <> rest, state) do
+    mode = String.trim(rest)
+
+    cond do
+      mode not in ["plan", "build"] ->
+        msg = [%{role: "assistant", content: "Invalid mode. Use: plan | build"}]
+        %{state | messages: state.messages ++ msg}
+
+      true ->
+        %{state | mode: mode, status: "mode=#{mode}"}
+    end
+  end
+
+  defp run_tui_command("/provider " <> rest, state) do
+    provider = String.trim(rest)
+
+    cond do
+      provider not in ["openai", "anthropic"] ->
+        msg = [%{role: "assistant", content: "Invalid provider. Use: openai | anthropic"}]
+        %{state | messages: state.messages ++ msg}
+
+      true ->
+        %{state | provider: provider, status: "provider=#{provider}"}
+    end
+  end
+
+  defp run_tui_command("/model " <> rest, state) do
+    model = String.trim(rest)
+    %{state | model: model, status: "model=#{model}"}
+  end
+
+  defp run_tui_command(_cmd, state) do
+    msg = [%{role: "assistant", content: "Unknown command. Type /help for available commands."}]
+    %{state | messages: state.messages ++ msg, status: "ready"}
   end
 
   defp refresh_viewport(state) do
