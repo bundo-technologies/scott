@@ -466,7 +466,7 @@ defmodule Scott.TUI.App do
     }
 
     messages = Enum.map(state.messages, fn m -> %{"role" => m.role, "content" => m.content} end)
-    store_module().save(state.cwd, state.session_id, meta, messages)
+    Scott.Session.StoreJSON.resolve().save(state.cwd, state.session_id, meta, messages)
   rescue
     _ -> :ok
   end
@@ -474,14 +474,14 @@ defmodule Scott.TUI.App do
   defp load_resume(_cwd, nil), do: []
 
   defp load_resume(cwd, "last") do
-    case store_module().list(cwd) do
+    case Scott.Session.StoreJSON.resolve().list(cwd) do
       [%{"id" => id} | _] -> load_resume(cwd, id)
       _ -> []
     end
   end
 
   defp load_resume(cwd, id) do
-    case store_module().load(cwd, id) do
+    case Scott.Session.StoreJSON.resolve().load(cwd, id) do
       {:ok, %{messages: messages}} ->
         Enum.map(messages, fn m -> %{role: m["role"] || "user", content: m["content"] || ""} end)
         |> Enum.filter(fn m -> m.role in ["user", "assistant"] end)
@@ -585,23 +585,6 @@ defmodule Scott.TUI.App do
 
   defp permission_preview("bash", args, _cwd), do: "$ " <> summarize(args["command"] || "", 200)
   defp permission_preview(_, _, _), do: ""
-
-  defp store_module do
-    case safe_lookup(:store, "json") do
-      {:ok, mod} -> mod
-      _ -> Scott.Session.StoreJSON
-    end
-  end
-
-  defp safe_lookup(capability, name) do
-    if Process.whereis(Scott.Plugin.Registry) do
-      Scott.Plugin.Registry.lookup(capability, name)
-    else
-      :error
-    end
-  rescue
-    _ -> :error
-  end
 
   defp summarize(value, max) when is_binary(value) do
     value |> String.replace("\n", " ") |> String.slice(0, max)

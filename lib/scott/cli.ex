@@ -33,6 +33,7 @@ defmodule Scott.CLI do
   defp dispatch(["repl" | _], opts), do: repl(opts)
   defp dispatch(["tui" | _], opts), do: start_tui(opts)
   defp dispatch(["sessions" | _], opts), do: list_sessions(opts)
+  defp dispatch(["plugins" | rest], opts), do: plugins_command(rest, opts)
 
   defp dispatch([], opts) do
     cond do
@@ -269,6 +270,98 @@ defmodule Scott.CLI do
     end)
   end
 
+  defp plugins_command(["list" | _], opts) do
+    cwd = opts[:cwd] || File.cwd!()
+    if Process.whereis(Scott.Plugin.Manager), do: Scott.Plugin.Manager.apply_project_config(cwd)
+
+    IO.puts("System plugins:")
+
+    system_plugins()
+    |> Enum.each(fn p ->
+      caps = p["capabilities"] |> List.wrap() |> Enum.join(",")
+      IO.puts("  #{p["id"]}\tcapability=#{caps}\tenabled=#{p["enabled"]}\tsource=#{p["source"]}")
+    end)
+
+    IO.puts("")
+    IO.puts("User plugins:")
+
+    merged = merged_user_plugins(cwd)
+
+    if map_size(merged) == 0 do
+      IO.puts("  (none)")
+    else
+      merged
+      |> Enum.sort_by(fn {id, _} -> id end)
+      |> Enum.each(fn {id, p} ->
+        caps = (p["capabilities"] || p[:capabilities] || []) |> List.wrap() |> Enum.join(",")
+        enabled = Map.get(p, "enabled", Map.get(p, :enabled, true))
+        source = user_plugin_source(id, cwd)
+        IO.puts("  #{id}\tcapability=#{caps}\tenabled=#{enabled}\tsource=#{source}")
+      end)
+    end
+  end
+
+  defp plugins_command(_rest, _opts) do
+    IO.puts("Usage: scott plugins list")
+  end
+
+  defp system_plugins do
+    cond do
+      Process.whereis(Scott.Plugin.Manager) ->
+        Scott.Plugin.Manager.system_plugins()
+
+      true ->
+        internal = Scott.Config.load_internal_plugins()
+        internal_plugins = internal["plugins"] || %{}
+
+        # Fallback: show from internal config only when manager unavailable.
+        internal_plugins
+        |> Enum.map(fn {id, meta} ->
+          %{
+            "id" => id,
+            "capabilities" => List.wrap(meta["capabilities"] || []),
+            "enabled" => Map.get(meta, "enabled", true),
+            "source" => "builtin"
+          }
+        end)
+        |> Enum.sort_by(& &1["id"])
+    end
+  rescue
+    _ -> []
+  end
+
+  defp merged_user_plugins(cwd) do
+    global = Scott.Config.load(System.user_home!(), %{})
+    project = Scott.Config.load(cwd, %{})
+    deep_merge(Scott.Config.user_plugins(global), Scott.Config.user_plugins(project))
+  rescue
+    _ -> %{}
+  end
+
+  defp user_plugin_source(id, cwd) do
+    global = Scott.Config.user_plugins(Scott.Config.load(System.user_home!(), %{}))
+    project = Scott.Config.user_plugins(Scott.Config.load(cwd, %{}))
+    in_global = Map.has_key?(global, id)
+    in_project = Map.has_key?(project, id)
+
+    cond do
+      in_global and in_project -> "global+project"
+      in_project -> "project"
+      in_global -> "global"
+      true -> "unknown"
+    end
+  rescue
+    _ -> "unknown"
+  end
+
+  defp deep_merge(left, right) when is_map(left) and is_map(right) do
+    Map.merge(left, right, fn _k, l, r ->
+      if is_map(l) and is_map(r), do: deep_merge(l, r), else: r
+    end)
+  end
+
+  defp deep_merge(_l, r), do: r
+
   defp save_session(cwd, id, _config, mode, model, provider, messages) do
     meta = %{
       "id" => id,
@@ -452,6 +545,7 @@ defmodule Scott.CLI do
       scott repl                    Start CLI REPL
       scott run "prompt"            One-shot prompt
       scott sessions                List saved sessions
+      scott plugins list            List system and user plugins
 
     Options:
       -m, --mode plan|build

@@ -45,6 +45,7 @@ defmodule Scott.Config do
   end
 
   defp to_atom_key(k) when is_atom(k), do: k
+
   defp to_atom_key(k) when is_binary(k) do
     String.to_existing_atom(k)
   rescue
@@ -70,8 +71,15 @@ defmodule Scott.Config do
     Map.get(perms, tool) || Map.get(perms, to_string(tool)) || "ask"
   end
 
-  def global_path, do: Path.join([System.user_home!(), ".config", "scott", "config.json"])
-  def internal_plugins_path, do: Path.join([System.user_home!(), ".config", "scott", "internal", "plugins.json"])
+  def home do
+    System.get_env("HOME") || System.user_home!()
+  end
+
+  def global_path, do: Path.join([home(), ".config", "scott", "config.json"])
+
+  def internal_plugins_path,
+    do: Path.join([home(), ".config", "scott", "internal", "plugins.json"])
+
   def project_path(cwd), do: Path.join([cwd, ".scott", "config.json"])
 
   def load_internal_plugins do
@@ -87,7 +95,7 @@ defmodule Scott.Config do
   end
 
   defp load_global do
-    path = Path.join([System.user_home!(), ".config", "scott", "config.json"])
+    path = global_path()
     read_json(path)
   end
 

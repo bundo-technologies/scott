@@ -5,7 +5,8 @@ defmodule Scott.Plugin.Registry do
     GenServer.start_link(__MODULE__, %{mods: %{}, user_plugins: %{}}, name: __MODULE__)
   end
 
-  def register(capability, name, module) when is_atom(capability) and is_binary(name) and is_atom(module) do
+  def register(capability, name, module)
+      when is_atom(capability) and is_binary(name) and is_atom(module) do
     GenServer.call(__MODULE__, {:register, capability, name, module})
   end
 
@@ -15,6 +16,10 @@ defmodule Scott.Plugin.Registry do
 
   def list(capability) do
     GenServer.call(__MODULE__, {:list, capability})
+  end
+
+  def clear_modules do
+    GenServer.call(__MODULE__, :clear_modules)
   end
 
   def put_user_plugins(map) when is_map(map) do
@@ -48,6 +53,10 @@ defmodule Scott.Plugin.Registry do
       |> Enum.sort_by(& &1.name)
 
     {:reply, items, state}
+  end
+
+  def handle_call(:clear_modules, _from, state) do
+    {:reply, :ok, %{state | mods: %{}}}
   end
 
   def handle_call({:put_user_plugins, map}, _from, state) do

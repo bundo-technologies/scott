@@ -15,6 +15,7 @@ defmodule Scott.Session.StoreJSON do
 
   def load(cwd, id) do
     dir = session_dir(cwd, id)
+
     with {:ok, meta} <- read_json(Path.join(dir, "meta.json")),
          {:ok, messages} <- read_json(Path.join(dir, "messages.json")) do
       {:ok, %{meta: meta, messages: messages}}
@@ -23,6 +24,7 @@ defmodule Scott.Session.StoreJSON do
 
   def list(cwd) do
     root = root(cwd)
+
     case File.ls(root) do
       {:ok, ids} ->
         ids
@@ -34,8 +36,26 @@ defmodule Scott.Session.StoreJSON do
         end)
         |> Enum.sort_by(&(&1["updated_at"] || ""), :desc)
 
-      _ -> []
+      _ ->
+        []
     end
+  end
+
+  def resolve do
+    case safe_lookup(:store, "json") do
+      {:ok, mod} -> mod
+      _ -> __MODULE__
+    end
+  end
+
+  defp safe_lookup(capability, name) do
+    if Process.whereis(Scott.Plugin.Registry) do
+      Scott.Plugin.Registry.lookup(capability, name)
+    else
+      :error
+    end
+  rescue
+    _ -> :error
   end
 
   defp write_json!(path, data) do
@@ -51,15 +71,22 @@ defmodule Scott.Session.StoreJSON do
           {:ok, value} -> {:ok, value}
           {:error, err} -> {:error, err}
         end
-      _ -> {:error, :not_found}
+
+      _ ->
+        {:error, :not_found}
     end
   end
 
   defp stringify(%{__struct__: _} = s), do: s |> Map.from_struct() |> stringify()
+
   defp stringify(map) when is_map(map) do
     Map.new(map, fn {k, v} -> {to_string(k), stringify(v)} end)
   end
+
   defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
-  defp stringify(atom) when is_atom(atom) and atom not in [true, false, nil], do: Atom.to_string(atom)
+
+  defp stringify(atom) when is_atom(atom) and atom not in [true, false, nil],
+    do: Atom.to_string(atom)
+
   defp stringify(other), do: other
 end
