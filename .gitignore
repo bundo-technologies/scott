@@ -28,3 +28,10 @@ scott-*.tar
 
 # Old escript build
 /scott.escript
+
+# Language server
+/.elixir_ls/
+
+# Environment files
+.env
+.env.*
