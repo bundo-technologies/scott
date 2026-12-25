@@ -2,7 +2,7 @@ defmodule Scott.TUI.App do
   use TermUI.Elm
 
   alias TermUI.{Command, Event, Frame, Style}
-  alias TermUI.Widget.{TextInput, Viewport}
+  alias TermUI.Widget.{TextInput, Viewport, DiffViewer}
 
   def init(opts) do
     dims = Keyword.get(opts, :dimensions, {80, 24})
@@ -28,7 +28,8 @@ defmodule Scott.TUI.App do
       status: "ready",
       busy: false,
       pending_permission: nil,
-      partial: ""
+      partial: "",
+      diff_view: nil
     }
   end
 
@@ -105,18 +106,18 @@ defmodule Scott.TUI.App do
     end
     if answer in ["a", "always"], do: persist_permission(state.cwd, p.tool, "allow")
     send(p.from, {:permission_response, p.ref, decision})
-    %{state | pending_permission: nil, status: "running..."}
+    %{state | pending_permission: nil, status: "running...", diff_view: nil}
   end
 
   def update({:agent_result, {:ok, {:ok, _content, messages}}}, state) do
-    state = %{state | busy: false, status: "ready", messages: messages, pending_permission: nil, partial: ""}
+    state = %{state | busy: false, status: "ready", messages: messages, pending_permission: nil, partial: "", diff_view: nil}
     state = refresh_viewport(state)
     save_session(state)
     state
   end
 
   def update({:agent_result, {:ok, {:error, err}}}, state) do
-    state = %{state | busy: false, status: "error", pending_permission: nil, partial: "",
+    state = %{state | busy: false, status: "error", pending_permission: nil, partial: "", diff_view: nil,
       messages: state.messages ++ [%{role: "assistant", content: "Error: #{inspect(err)}"}]}
     state = refresh_viewport(state)
     save_session(state)
@@ -124,7 +125,7 @@ defmodule Scott.TUI.App do
   end
 
   def update({:agent_result, {:error, err}}, state) do
-    state = %{state | busy: false, status: "error", pending_permission: nil, partial: "",
+    state = %{state | busy: false, status: "error", pending_permission: nil, partial: "", diff_view: nil,
       messages: state.messages ++ [%{role: "assistant", content: "Error: #{inspect(err)}"}]}
     refresh_viewport(state)
   end
@@ -136,7 +137,8 @@ defmodule Scott.TUI.App do
     preview = permission_preview(tool, args, state.cwd)
     line = if preview == "", do: nil, else: %{kind: :tool, text: preview}
     tool_log = if line, do: (state.tool_log ++ [line]) |> Enum.take(-12), else: state.tool_log
-    state = %{state | pending_permission: %{ref: ref, from: from, tool: tool, args: args}, status: "permission: #{tool}", tool_log: tool_log}
+    diff_view = build_diff_view(tool, args, state.cwd)
+    state = %{state | pending_permission: %{ref: ref, from: from, tool: tool, args: args}, status: "permission: #{tool}", tool_log: tool_log, diff_view: diff_view}
     {refresh_viewport(state), []}
   end
 
@@ -178,8 +180,6 @@ defmodule Scott.TUI.App do
     chat_h = max(h - header_h - input_h - footer_h - 2, 3)
 
     header = render_header(state, w)
-    viewport = %{state.viewport | dimensions: {w, chat_h}} |> Viewport.set_content(chat_rows(state.messages, state.tool_log, w, state.partial))
-    chat = Viewport.view(viewport, {w, chat_h})
 
     input_frame = if state.busy or not is_nil(state.pending_permission) do
       Frame.from_rows([[{"  ...", Style.new(fg: :bright_black)}]], w, 1)
@@ -189,12 +189,25 @@ defmodule Scott.TUI.App do
 
     footer = render_footer(state)
 
+    {base_chat_h, diff_frame} =
+      case state.diff_view do
+        nil -> {chat_h, nil}
+        dv ->
+          dh = min(10, max(h - 8, 5))
+          dv = DiffViewer.set_dimensions(dv, {max(w, 10), dh})
+          {max(chat_h - dh, 3), DiffViewer.view(dv, {max(w, 10), dh})}
+      end
+
+    viewport = %{state.viewport | dimensions: {w, base_chat_h}} |> Viewport.set_content(chat_rows(state.messages, state.tool_log, w, state.partial))
+    chat = Viewport.view(viewport, {w, base_chat_h})
+
     base = Frame.new(w, h)
     base = Frame.overlay(base, Frame.from_rows([header], w, 1), 1, 1)
     base = Frame.overlay(base, chat, 1, 2)
+    base = if diff_frame, do: Frame.overlay(base, diff_frame, 1, base_chat_h + 2), else: base
     prompt_row = Frame.from_rows([[{"❯ ", Style.new(fg: :yellow, attrs: [:bold])}]], 2, 1)
-    base = Frame.overlay(base, prompt_row, 1, chat_h + 2)
-    base = Frame.overlay(base, input_frame, 3, chat_h + 2)
+    base = Frame.overlay(base, prompt_row, 1, h - 1)
+    base = Frame.overlay(base, input_frame, 3, h - 1)
     Frame.overlay(base, Frame.from_rows([footer], w, 1), 1, h)
   end
 
@@ -341,6 +354,23 @@ defmodule Scott.TUI.App do
       acc2
     end)
   end
+
+  defp build_diff_view("edit_file", args, cwd) do
+    path = Path.expand(args["path"] || "", cwd)
+    old = case File.read(path) do {:ok, c} -> c; _ -> "" end
+    new = if String.contains?(old, args["old_string"] || ""), do: String.replace(old, args["old_string"] || "", args["new_string"] || ""), else: old
+    DiffViewer.init(before: old, after: new, old_label: "before", new_label: "after", mode: :unified)
+  rescue
+    _ -> nil
+  end
+  defp build_diff_view("write_file", args, cwd) do
+    path = Path.expand(args["path"] || "", cwd)
+    old = case File.read(path) do {:ok, c} -> c; _ -> "" end
+    DiffViewer.init(before: old, after: args["content"] || "", old_label: "before", new_label: "after", mode: :unified)
+  rescue
+    _ -> nil
+  end
+  defp build_diff_view(_, _, _), do: nil
 
   defp permission_preview("edit_file", args, cwd) do
     path = Path.expand(args["path"] || "", cwd)
