@@ -1,28 +1,30 @@
 # Scott
 
-Scott é um agente de código em Elixir/OTP, inspirado no OpenCode e no Claude Code.
+Scott is a coding agent written in Elixir/OTP, inspired by OpenCode and Claude Code.
 
-Ele roda no terminal, conversa com modelos de IA, e usa ferramentas locais para ler, buscar, editar arquivos e executar comandos no seu projeto.
+It runs in the terminal, talks to LLMs, and uses local tools to read, search, edit files, and run commands in your project.
 
-> Status: MVP em desenvolvimento (CLI/REPL/TUI funcionais, ainda evoluindo).
+> Status: MVP in active development (CLI/REPL/TUI working, still evolving).
 
-## O que já funciona
+[Português (Brasil)](README.pt-BR.md)
 
-- **Interfaces**: `run` (one-shot), `repl` (interativo) e `tui` (interface de terminal com TermUI).
-- **Providers**: OpenAI-compatible e Anthropic (com streaming).
-- **Ferramentas**: `read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`, `bash`.
-- **Modos**: `plan` (somente leitura/análise) e `build` (com edição/execução conforme permissão).
-- **Permissões**: `allow/ask/deny` por ferramenta; no prompt interativo dá para aprovar sempre (`a`) e salvar no config.
-- **Contexto do projeto**: carrega `AGENTS.md` e `SCOTT.md` (do diretório atual para cima).
-- **Sessões**: salva histórico em JSON local (`.scott/sessions/...`) e suporta `--resume`.
+## What works today
 
-## Requisitos
+- **Interfaces**: `run` (one-shot), `repl` (interactive), and `tui` (terminal UI powered by TermUI).
+- **Providers**: OpenAI-compatible and Anthropic (streaming).
+- **Tools**: `read_file`, `list_dir`, `glob`, `grep`, `write_file`, `edit_file`, `bash`.
+- **Modes**: `plan` (read/analyze only) and `build` (edits/commands with permissions).
+- **Permissions**: `allow/ask/deny` per tool; interactive approvals can be saved as `always`.
+- **Project context**: loads `AGENTS.md` and `SCOTT.md` (from current directory upward).
+- **Sessions**: stores local JSON history (`.scott/sessions/...`) and supports `--resume`.
 
-- Elixir `~> 1.18` (testado com 1.19)
+## Requirements
+
+- Elixir `~> 1.18` (tested with 1.19)
 - Erlang/OTP 28+
-- `mix` e dependências do projeto
+- `mix`
 
-## Instalação (dev)
+## Setup (dev)
 
 ```bash
 cd projects/scott
@@ -30,20 +32,20 @@ mix deps.get
 mix compile
 ```
 
-## Uso
+## Usage
 
-### REPL (recomendado para começar)
+### REPL (recommended starting point)
 
 ```bash
-./scott repl --mode plan --provider openai --model iceman-contributor-free
+./scott repl --mode plan --provider openai --model gpt-4.1-mini
 ```
 
-Comandos no REPL:
+REPL commands:
 
 - `/help`
 - `/mode plan|build`
 - `/provider openai|anthropic`
-- `/model NOME`
+- `/model NAME`
 - `/sessions`
 - `/resume ID|last`
 - `/new`
@@ -52,7 +54,7 @@ Comandos no REPL:
 ### One-shot
 
 ```bash
-./scott run "explique este projeto" --mode plan
+./scott run "explain this project" --mode plan
 ```
 
 ### TUI
@@ -61,14 +63,14 @@ Comandos no REPL:
 ./scott tui --mode plan
 ```
 
-Atalhos básicos: `Enter` envia, `Esc` sai, `PgUp/PgDn` rola.  
-Quando houver pedido de permissão: `y` permite, `n` nega, `a` permite e salva.
+Basic keys: `Enter` send, `Esc` quit, `PgUp/PgDn` scroll.  
+Permission prompt: `y` allow, `n` deny, `a` allow and save.
 
-## Configuração
+## Configuration
 
-Scott lê configuração nesta ordem (maior prioridade por último): defaults -> global -> projeto -> env -> flags.
+Scott merges config in this order (highest priority last): defaults -> global -> project -> env -> flags.
 
-### Variáveis de ambiente
+### Environment variables
 
 OpenAI-compatible:
 
@@ -88,18 +90,18 @@ export SCOTT_ANTHROPIC_MODEL="claude-sonnet-4-20250514"
 export SCOTT_ANTHROPIC_VERSION="2023-06-01"
 ```
 
-Comuns:
+Common:
 
 ```bash
-export SCOTT_MODE=plan   # ou build
+export SCOTT_MODE=plan   # or build
 export SCOTT_MODEL="..."
 ```
 
-### Config do projeto
+### Project config
 
-Arquivo: `.scott/config.json` (no projeto).
+File: `.scott/config.json`
 
-Exemplo:
+Example:
 
 ```json
 {
@@ -117,38 +119,38 @@ Exemplo:
 }
 ```
 
-## Segurança e permissões
+## Safety and permissions
 
-- `plan`: bloqueia escrita/execução (fluxo de leitura/análise).
-- `build`: permite ferramentas conforme política.
-- Para `edit_file`/`write_file`, o Scott mostra um preview de diff antes da aprovação.
-- Para `bash`, mostra o comando antes da aprovação.
+- `plan`: blocks writes/side-effect execution (read/analyze flow).
+- `build`: allows tools according to policy.
+- For `edit_file`/`write_file`, Scott shows a diff preview before approval.
+- For `bash`, Scott shows the command before approval.
 
-## Estrutura do projeto
+## Project structure
 
 ```text
 lib/scott/
-  agent/      # loop do agente e prompt
+  agent/      # agent loop and prompt
   llm/        # providers (openai-compatible, anthropic)
-  tools/      # ferramentas e registry
-  session/    # sessão e persistência JSON
-  tui/        # interface TermUI
-  cli.ex      # entrada CLI/REPL/TUI
+  tools/      # tools and registry
+  session/    # session state and JSON persistence
+  tui/        # TermUI interface
+  cli.ex      # CLI/REPL/TUI entrypoint
 ```
 
-## Desenvolvimento
+## Development
 
 ```bash
 mix test
 mix compile
 ```
 
-## Limitações atuais
+## Current limitations
 
-- TUI ainda está em evolução (layout/render e UX de diff podem melhorar).
-- Streaming e eventos estão implementados, mas ainda há espaço para UX mais rica (painéis, MarkdownViewer/DiffViewer completo).
-- Sem suíte de testes ampla ainda (prioridade próxima).
+- TUI is still evolving (layout/render and diff UX can improve).
+- Streaming/events are implemented, but richer UX (panels, full MarkdownViewer/DiffViewer integration) is still pending.
+- Test coverage is still small (next priority).
 
-## Nome
+## Name
 
-Scott é um projeto experimental inspirado nas ideias do OpenCode e do Claude Code, com implementação própria em Elixir.
+Scott is an experimental project inspired by OpenCode and Claude Code, with its own Elixir implementation.
