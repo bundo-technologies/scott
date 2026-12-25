@@ -127,15 +127,29 @@ Example:
 - For `edit_file`/`write_file`, Scott shows a diff preview before approval.
 - For `bash`, Scott shows the command before approval.
 
+## Plugins (core + plugins)
+
+Scott is moving to a plugin-first architecture:
+
+- **System plugins** (built-in Scott modules): providers, tools, store, context, UI (`ui.cli`, `ui.repl`, `ui.tui`).
+  - Internal state: `~/.config/scott/internal/plugins.json`
+- **User plugins** (declared by user): global + project config.
+  - Global: `~/.config/scott/config.json` (`userPlugins`)
+  - Project: `.scott/config.json` (`userPlugins`, overrides global)
+
+User plugin code loading is intentionally restricted for now (declaration/validation scaffold only).
+
 ## Project structure
 
 ```text
 lib/scott/
   agent/      # agent loop and prompt
-  llm/        # providers (openai-compatible, anthropic)
-  tools/      # tools and registry
+  llm/        # provider implementations
+  tools/      # tool implementations
   session/    # session state and JSON persistence
   tui/        # TermUI interface
+  plugin/     # plugin registry/manager/manifest/loader
+  plugins/    # built-in system plugin wrappers
   cli.ex      # CLI/REPL/TUI entrypoint
 ```
 

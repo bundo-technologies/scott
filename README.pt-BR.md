@@ -127,15 +127,29 @@ Exemplo:
 - Para `edit_file`/`write_file`, o Scott mostra um preview de diff antes da aprovação.
 - Para `bash`, mostra o comando antes da aprovação.
 
+## Plugins (core + plugins)
+
+Scott está indo para uma arquitetura plugin-first:
+
+- **System plugins** (módulos internos do Scott): providers, tools, store, context, UI (`ui.cli`, `ui.repl`, `ui.tui`).
+  - Estado interno: `~/.config/scott/internal/plugins.json`
+- **User plugins** (declarados pelo usuário): config global + projeto.
+  - Global: `~/.config/scott/config.json` (`userPlugins`)
+  - Projeto: `.scott/config.json` (`userPlugins`, sobrescreve global)
+
+O carregamento de código de user plugin ainda é restrito por segurança (por enquanto só declaração/validação).
+
 ## Estrutura do projeto
 
 ```text
 lib/scott/
   agent/      # loop do agente e prompt
-  llm/        # providers (openai-compatible, anthropic)
-  tools/      # ferramentas e registry
+  llm/        # implementações de provider
+  tools/      # implementações de ferramentas
   session/    # sessão e persistência JSON
   tui/        # interface TermUI
+  plugin/     # registry/manager/manifest/loader de plugins
+  plugins/    # wrappers de system plugins built-in
   cli.ex      # entrada CLI/REPL/TUI
 ```
 

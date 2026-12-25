@@ -1,12 +1,12 @@
 # AGENTS.md
 
-Guia para agentes/coding agents trabalhando no repositório **Scott**.
+Guide for coding agents working in the **Scott** repository.
 
-## Objetivo do projeto
+## Project goal
 
-Scott é um agente de código em Elixir/OTP (CLI + REPL + TUI) inspirado no OpenCode e no Claude Code. Prioridade: comportamento correto, simples e observável.
+Scott is an Elixir/OTP coding agent (CLI + REPL + TUI), inspired by OpenCode and Claude Code. Priority: correct, simple, observable behavior.
 
-## Como rodar
+## How to run
 
 ```bash
 mix deps.get
@@ -14,56 +14,64 @@ mix compile
 mix test
 ```
 
-Execução local:
+Local usage:
 
 ```bash
 ./scott repl --mode plan
-./scott run "mensagem" --mode plan
+./scott run "message" --mode plan
 ./scott tui --mode plan
 ```
 
-> O `./scott` neste repo é um wrapper de desenvolvimento (`mix run`) para evitar problemas de TTY do escript na TUI.
+> `./scott` in this repo is a dev wrapper (`mix run`) to avoid escript TTY issues in the TUI.
 
-## Arquitetura (mapa rápido)
+## Architecture (quick map)
 
-- `lib/scott/cli.ex` — entrada CLI/REPL/TUI, parsing de args, aprovação no terminal.
-- `lib/scott/agent/loop.ex` — loop principal (mensagens -> LLM -> tool calls -> resultado).
-- `lib/scott/agent/prompt.ex` — prompt de sistema + contexto do projeto.
-- `lib/scott/llm/*` — providers (`openai_compat.ex`, `anthropic.ex`) e normalização.
+- `lib/scott/cli.ex` — CLI/REPL/TUI entrypoint, arg parsing, terminal approvals.
+- `lib/scott/agent/loop.ex` — main loop (messages -> LLM -> tool calls -> result).
+- `lib/scott/agent/prompt.ex` — system prompt + project context.
+- `lib/scott/llm/*` — providers (`openai_compat.ex`, `anthropic.ex`) and normalization.
 - `lib/scott/tools/*` — tools (`read/list/glob/grep/write/edit/bash`) + registry + diff.
-- `lib/scott/session/*` — estado/persistência JSON de sessão.
-- `lib/scott/tui/app.ex` — TUI (TermUI/Elm) consumindo eventos do agente.
-- `lib/scott/config.ex` — merge de config (defaults/global/projeto/env/flags).
-- `lib/scott/permissions.ex` — política de permissão (allow/ask/deny) e modo `plan`.
+- `lib/scott/session/*` — session state and JSON persistence.
+- `lib/scott/tui/app.ex` — TUI (TermUI/Elm) consuming agent events.
+- `lib/scott/config.ex` — config merge (defaults/global/project/env/flags).
+- `lib/scott/permissions.ex` — permission policy (`allow/ask/deny`) and `plan` mode.
+- `lib/scott/plugin/*` — plugin system (registry/manager/manifest/loader).
+- `lib/scott/plugins/*` — built-in system plugins (llm, tools, store, context, ui).
 
-## Convenções
+## Plugins
 
-- Mantenha mudanças pequenas e focadas.
-- Prefira código claro a abstrações prematuras.
-- Não adicione dependências sem necessidade.
-- Não use `Jason` para JSON; use o módulo nativo `JSON` do Elixir.
-- Preserve compatibilidade de modos `plan/build` e aprovação para ações sensíveis.
-- Ao mexer em tools/providers, mantenha o formato interno de mensagens/tool calls consistente.
+- **System plugins**: internal Scott modules. State in `~/.config/scott/internal/plugins.json`.
+- **User plugins**: declared in `~/.config/scott/config.json` (global) and `.scott/config.json` (project) under `userPlugins`.
+- Do not load arbitrary user plugin code by default; current loader is declaration/validation only.
 
-## Regras de segurança/comportamento
+## Conventions
 
-- `plan` é read-only (sem escrita/execução de side effects).
-- `bash`, `write_file`, `edit_file` devem passar por permissão (a menos que config permita).
-- Para `edit_file` use substituição exata de string (sem fuzzy patch).
+- Keep changes small and focused.
+- Prefer clear code over premature abstractions.
+- Do not add dependencies without need.
+- Do not use `Jason` for JSON; use Elixir's native `JSON` module.
+- Preserve `plan/build` mode behavior and approvals for sensitive actions.
+- When changing tools/providers, keep the internal message/tool-call format consistent.
 
-## Streaming/eventos
+## Safety/behavior rules
 
-- O loop emite eventos (`run_started`, `status`, `assistant_delta`, `assistant_done`, `tool_start`, `tool_result`, `completed`, `error`).
-- Providers devem suportar `on_delta` quando possível.
-- CLI e TUI devem consumir o mesmo modelo de eventos.
+- `plan` is read-only (no writes/side-effect execution).
+- `bash`, `write_file`, `edit_file` must go through permissions (unless config allows).
+- For `edit_file` use exact string replacement (no fuzzy patch).
 
-## Testes
+## Streaming/events
 
-- Rode `mix test` após mudanças relevantes.
-- Se não houver cobertura para o que mudou, prefira adicionar teste pequeno e focado.
-- Para mudanças em providers/loop, use mocks/fixtures (não depender de rede/chaves).
+- The loop emits events (`run_started`, `status`, `assistant_delta`, `assistant_done`, `tool_start`, `tool_result`, `completed`, `error`).
+- Providers should support `on_delta` when possible.
+- CLI and TUI should consume the same event model.
 
-## Notas práticas
+## Tests
 
-- Não commitar `_build/`, `deps/`, `.scott/` ou segredos.
-- Se alterar comportamento de CLI/TUI, valide com um comando real (`./scott run ...` ou `./scott repl`).
+- Run `mix test` after relevant changes.
+- If there is no coverage for a change, prefer adding a small focused test.
+- For provider/loop changes, use mocks/fixtures (no network/keys).
+
+## Practical notes
+
+- Do not commit `_build/`, `deps/`, `.scott/`, or secrets.
+- If you change CLI/TUI behavior, validate with a real command (`./scott run ...` or `./scott repl`).
