@@ -11,6 +11,7 @@ defmodule Scott.Plugin.Manager do
     Scott.Plugins.Tools.WriteFile,
     Scott.Plugins.Tools.EditFile,
     Scott.Plugins.Tools.Bash,
+    Scott.Plugins.MCP,
     Scott.Plugins.Store.Json,
     Scott.Plugins.Context.AgentsMd,
     Scott.Plugins.UI.CLI,

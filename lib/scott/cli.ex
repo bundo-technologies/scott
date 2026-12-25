@@ -36,6 +36,10 @@ defmodule Scott.CLI do
   defp dispatch(["plugins" | rest], opts), do: plugins_command(rest, opts)
   defp dispatch(["auth", "status" | _], _opts), do: auth_status()
   defp dispatch(["auth", "set", provider, key | _], _opts), do: auth_set(provider, key)
+  defp dispatch(["mcp", "list" | _], _opts), do: mcp_list()
+  defp dispatch(["mcp", "add", name, command | args], _opts), do: mcp_add(name, command, args)
+  defp dispatch(["mcp", "remove", name | _], _opts), do: mcp_remove(name)
+  defp dispatch(["mcp", "tools", name | _], _opts), do: mcp_tools(name)
   defp dispatch(["provider", "list" | _], opts), do: provider_list(opts)
   defp dispatch(["provider", "use", provider | _], opts), do: provider_use(provider, opts)
 
@@ -540,7 +544,6 @@ defmodule Scott.CLI do
     end
   end
 
-
   defp auth_status do
     status = Scott.Config.auth_status()
     IO.puts("Auth file: #{status.path}")
@@ -560,27 +563,91 @@ defmodule Scott.CLI do
     config = Scott.Config.load(cwd, overrides(opts))
     IO.puts("default: #{Scott.Config.provider(config)}")
     providers = Scott.Config.get(config, ["providers"]) || %{}
-    names = (Map.keys(providers) ++ ["openai", "anthropic"]) |> Enum.map(&to_string/1) |> Enum.uniq()
+
+    names =
+      (Map.keys(providers) ++ ["openai", "anthropic"]) |> Enum.map(&to_string/1) |> Enum.uniq()
+
     Enum.each(names, fn p ->
       pconf = Map.get(providers, p) || %{}
       model = Map.get(pconf, "model") || Scott.Config.get(config, [p, "model"])
       key = Map.get(pconf, "api_key") || Scott.Config.get(config, [p, "api_key"])
-      type = Map.get(pconf, "type") || if(p == "anthropic", do: "anthropic", else: "openai_compat")
-      IO.puts("- #{p} (#{type}) model=#{model} key=#{if(is_binary(key) and key != "", do: "set", else: "missing")}")
+
+      type =
+        Map.get(pconf, "type") || if(p == "anthropic", do: "anthropic", else: "openai_compat")
+
+      IO.puts(
+        "- #{p} (#{type}) model=#{model} key=#{if(is_binary(key) and key != "", do: "set", else: "missing")}"
+      )
     end)
   end
 
   defp provider_use(provider, _opts) when is_binary(provider) do
     path = Scott.Config.global_path()
-    existing = case File.read(path) do
-      {:ok, data} -> case JSON.decode(data) do {:ok, m} when is_map(m) -> m; _ -> %{} end
-      _ -> %{}
-    end
+
+    existing =
+      case File.read(path) do
+        {:ok, data} ->
+          case JSON.decode(data) do
+            {:ok, m} when is_map(m) -> m
+            _ -> %{}
+          end
+
+        _ ->
+          %{}
+      end
+
     updated = Map.put(existing, "default_provider", provider)
     File.mkdir_p!(Path.dirname(path))
     File.write!(path, JSON.encode!(updated))
     IO.puts("Default provider set to #{provider} in #{path}")
   end
+
+  defp mcp_list do
+    case Scott.MCP.Client.list_servers() do
+      [] ->
+        IO.puts("No MCP servers configured.")
+
+      servers ->
+        IO.puts("MCP servers:")
+        Enum.each(servers, fn s -> IO.puts("  - #{s}") end)
+    end
+  rescue
+    _ -> IO.puts("MCP client not available.")
+  end
+
+  defp mcp_add(name, command, args) do
+    case Scott.MCP.Client.add_server(name, command, args) do
+      {:ok, ^name} ->
+        IO.puts("MCP server '#{name}' added (command: #{command} #{Enum.join(args, " ")})")
+
+      {:error, reason} ->
+        IO.puts(:stderr, "Failed to add MCP server: #{inspect(reason)}")
+    end
+  end
+
+  defp mcp_remove(name) do
+    case Scott.MCP.Client.remove_server(name) do
+      {:ok, ^name} -> IO.puts("MCP server '#{name}' removed.")
+      {:error, reason} -> IO.puts(:stderr, "Failed to remove MCP server: #{inspect(reason)}")
+    end
+  end
+
+  defp mcp_tools(name) do
+    case Scott.MCP.Client.list_tools(name) do
+      {:ok, tools} ->
+        IO.puts("Tools for MCP server '#{name}':")
+
+        Enum.each(tools, fn t ->
+          tname = Map.get(t, "name") || Map.get(t, :name) || "?"
+          desc = Map.get(t, "description") || Map.get(t, :description) || ""
+          IO.puts("  - #{tname}: #{desc}")
+        end)
+
+      {:error, reason} ->
+        IO.puts(:stderr, "Failed to list tools: #{inspect(reason)}")
+    end
+  end
+
   defp help do
     """
     Scott - coding agent
@@ -595,6 +662,10 @@ defmodule Scott.CLI do
       scott provider list           List providers
       scott provider use <provider> Set default provider (global)
       scott plugins list            List system and user plugins
+      scott mcp list                List MCP servers
+      scott mcp add <name> <cmd>    Add an MCP server (stdio)
+      scott mcp remove <name>       Remove an MCP server
+      scott mcp tools <name>        List tools from an MCP server
 
     Options:
       -m, --mode plan|build

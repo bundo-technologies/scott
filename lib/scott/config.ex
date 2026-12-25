@@ -83,7 +83,23 @@ defmodule Scott.Config do
 
   def auth_path, do: Path.join([home(), ".config", "scott", "auth.json"])
 
+  def mcp_path, do: Path.join([home(), ".config", "scott", "mcp.json"])
+
   def project_path(cwd), do: Path.join([cwd, ".scott", "config.json"])
+
+  def load_mcp_config do
+    read_json(mcp_path())
+  end
+
+  def save_mcp_config(config) when is_map(config) do
+    path = mcp_path()
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(config))
+    File.chmod(path, 0o600)
+    :ok
+  rescue
+    e -> {:error, e}
+  end
 
   def save_auth(provider, api_key) when is_binary(provider) and is_binary(api_key) do
     path = auth_path()
@@ -99,6 +115,7 @@ defmodule Scott.Config do
 
   def auth_status do
     auth = read_json(auth_path())
+
     %{
       openai: has_key?(auth, "openai"),
       anthropic: has_key?(auth, "anthropic"),
@@ -125,6 +142,7 @@ defmodule Scott.Config do
 
   defp load_global do
     global = read_json(global_path())
+
     case get(global, ["default_provider"]) do
       nil -> global
       p -> Map.put_new(global, "provider", p)
@@ -137,16 +155,22 @@ defmodule Scott.Config do
 
   defp load_auth do
     auth = read_json(auth_path())
+
     Enum.reduce(auth, %{}, fn
-      {provider, %{"api_key" => key}}, acc when is_binary(provider) and is_binary(key) and key != "" ->
+      {provider, %{"api_key" => key}}, acc
+      when is_binary(provider) and is_binary(key) and key != "" ->
         acc
         |> ensure_provider_map(provider)
         |> put_in_path(["providers", provider, "api_key"], key)
         |> then(fn a ->
           # keep legacy keys too
-          if provider in ["openai", "anthropic"], do: put_in_path(a, [provider, "api_key"], key), else: a
+          if provider in ["openai", "anthropic"],
+            do: put_in_path(a, [provider, "api_key"], key),
+            else: a
         end)
-      _, acc -> acc
+
+      _, acc ->
+        acc
     end)
   end
 
