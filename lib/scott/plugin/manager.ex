@@ -12,7 +12,10 @@ defmodule Scott.Plugin.Manager do
     Scott.Plugins.Tools.EditFile,
     Scott.Plugins.Tools.Bash,
     Scott.Plugins.Store.Json,
-    Scott.Plugins.Context.AgentsMd
+    Scott.Plugins.Context.AgentsMd,
+    Scott.Plugins.UI.CLI,
+    Scott.Plugins.UI.Repl,
+    Scott.Plugins.UI.Tui
   ]
 
   def start_link(opts \\ []) do
@@ -41,7 +44,7 @@ defmodule Scott.Plugin.Manager do
   def handle_call({:apply_project_config, cwd}, _from, state) do
     global = Scott.Config.load(System.user_home!(), %{})
     project = Scott.Config.load(cwd, %{})
-    merged = deep_merge(Scott.Config.user_plugins(global), Scott.Config.user_plugins(project))
+    merged = deep_merge(Scott.Config.user_plugins(global), Scott.Config.user_plugins(project)) |> normalize_user_plugins()
     Scott.Plugin.Registry.put_user_plugins(merged)
     {:reply, :ok, %{state | user_plugins: merged}}
   end
@@ -68,7 +71,7 @@ defmodule Scott.Plugin.Manager do
     end)
 
     # User plugins are declared (not dynamically code-loaded yet).
-    # We store declarations for future loader/inspection.
+    global_user = normalize_user_plugins(global_user)
     Scott.Plugin.Registry.put_user_plugins(global_user)
 
     %{loaded: @builtin, internal: internal_plugins, user_plugins: global_user}
@@ -105,4 +108,16 @@ defmodule Scott.Plugin.Manager do
     Map.merge(left, right, fn _k, l, r -> if is_map(l) and is_map(r), do: deep_merge(l, r), else: r end)
   end
   defp deep_merge(_l, r), do: r
+
+  defp normalize_user_plugins(map) when is_map(map) do
+    case Scott.Plugin.Loader.load_all(map) do
+      {:ok, plugins} -> Map.new(plugins, fn p -> {p.id, stringify(Map.from_struct(p))} end)
+      {:error, _} -> map
+    end
+  end
+
+  defp stringify(map) when is_map(map), do: Map.new(map, fn {k, v} -> {to_string(k), stringify(v)} end)
+  defp stringify(list) when is_list(list), do: Enum.map(list, &stringify/1)
+  defp stringify(v), do: v
+  defp normalize_user_plugins(other), do: other
 end
