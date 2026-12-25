@@ -97,9 +97,10 @@ export SCOTT_MODE=plan   # or build
 export SCOTT_MODEL="..."
 ```
 
-### Project config
+### Config files
 
-File: `.scott/config.json`
+- Global: `~/.config/scott/config.json`
+- Project: `.scott/config.json` (in the project root)
 
 Example:
 
