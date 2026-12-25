@@ -34,6 +34,10 @@ defmodule Scott.CLI do
   defp dispatch(["tui" | _], opts), do: start_tui(opts)
   defp dispatch(["sessions" | _], opts), do: list_sessions(opts)
   defp dispatch(["plugins" | rest], opts), do: plugins_command(rest, opts)
+  defp dispatch(["auth", "status" | _], _opts), do: auth_status()
+  defp dispatch(["auth", "set", provider, key | _], _opts), do: auth_set(provider, key)
+  defp dispatch(["provider", "list" | _], opts), do: provider_list(opts)
+  defp dispatch(["provider", "use", provider | _], opts), do: provider_use(provider, opts)
 
   defp dispatch([], opts) do
     cond do
@@ -536,6 +540,45 @@ defmodule Scott.CLI do
     end
   end
 
+
+  defp auth_status do
+    status = Scott.Config.auth_status()
+    IO.puts("Auth file: #{status.path}")
+    IO.puts("openai: #{if status.openai, do: "key set", else: "missing"}")
+    IO.puts("anthropic: #{if status.anthropic, do: "key set", else: "missing"}")
+  end
+
+  defp auth_set(provider, key) when provider in ["openai", "anthropic"] do
+    case Scott.Config.save_auth(provider, key) do
+      :ok -> IO.puts("Saved #{provider} API key to #{Scott.Config.auth_path()}")
+      {:error, err} -> IO.puts(:stderr, "Failed to save auth: #{inspect(err)}")
+    end
+  end
+  defp auth_set(provider, _key), do: IO.puts(:stderr, "Unknown provider: #{provider}")
+
+  defp provider_list(opts) do
+    cwd = opts[:cwd] || File.cwd!()
+    config = Scott.Config.load(cwd, overrides(opts))
+    IO.puts("default: #{Scott.Config.provider(config)}")
+    Enum.each(["openai", "anthropic"], fn p ->
+      model = Scott.Config.get(config, [p, "model"])
+      key = Scott.Config.get(config, [p, "api_key"])
+      IO.puts("- #{p} model=#{model} key=#{if(is_binary(key) and key != "", do: "set", else: "missing")}")
+    end)
+  end
+
+  defp provider_use(provider, _opts) when provider in ["openai", "anthropic"] do
+    path = Scott.Config.global_path()
+    existing = case File.read(path) do
+      {:ok, data} -> case JSON.decode(data) do {:ok, m} when is_map(m) -> m; _ -> %{} end
+      _ -> %{}
+    end
+    updated = Map.put(existing, "default_provider", provider)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(updated))
+    IO.puts("Default provider set to #{provider} in #{path}")
+  end
+  defp provider_use(provider, _opts), do: IO.puts(:stderr, "Unknown provider: #{provider}")
   defp help do
     """
     Scott - coding agent
@@ -545,6 +588,10 @@ defmodule Scott.CLI do
       scott repl                    Start CLI REPL
       scott run "prompt"            One-shot prompt
       scott sessions                List saved sessions
+      scott auth status             Show auth status
+      scott auth set <prov> <key>   Save provider API key (global)
+      scott provider list           List providers
+      scott provider use <provider> Set default provider (global)
       scott plugins list            List system and user plugins
 
     Options:

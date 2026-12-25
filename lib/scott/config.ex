@@ -31,6 +31,7 @@ defmodule Scott.Config do
     @default
     |> deep_merge(load_global())
     |> deep_merge(load_project(cwd))
+    |> deep_merge(load_auth())
     |> deep_merge(load_env())
     |> deep_merge(normalize(overrides))
   end
@@ -80,7 +81,35 @@ defmodule Scott.Config do
   def internal_plugins_path,
     do: Path.join([home(), ".config", "scott", "internal", "plugins.json"])
 
+  def auth_path, do: Path.join([home(), ".config", "scott", "auth.json"])
+
   def project_path(cwd), do: Path.join([cwd, ".scott", "config.json"])
+
+  def save_auth(provider, api_key) when is_binary(provider) and is_binary(api_key) do
+    path = auth_path()
+    existing = read_json(path)
+    updated = put_in_path(existing, [provider, "api_key"], api_key)
+    File.mkdir_p!(Path.dirname(path))
+    File.write!(path, JSON.encode!(updated))
+    File.chmod(path, 0o600)
+    :ok
+  rescue
+    e -> {:error, e}
+  end
+
+  def auth_status do
+    auth = read_json(auth_path())
+    %{
+      openai: has_key?(auth, "openai"),
+      anthropic: has_key?(auth, "anthropic"),
+      path: auth_path()
+    }
+  end
+
+  defp has_key?(auth, provider) do
+    key = get(auth, [provider, "api_key"])
+    is_binary(key) and key != ""
+  end
 
   def load_internal_plugins do
     read_json(internal_plugins_path())
@@ -95,13 +124,22 @@ defmodule Scott.Config do
   end
 
   defp load_global do
-    path = global_path()
-    read_json(path)
+    global = read_json(global_path())
+    case get(global, ["default_provider"]) do
+      nil -> global
+      p -> Map.put_new(global, "provider", p)
+    end
   end
 
   defp load_project(cwd) do
-    path = Path.join([cwd, ".scott", "config.json"])
-    read_json(path)
+    read_json(project_path(cwd))
+  end
+
+  defp load_auth do
+    auth = read_json(auth_path())
+    %{}
+    |> maybe_put(["openai", "api_key"], get(auth, ["openai", "api_key"]))
+    |> maybe_put(["anthropic", "api_key"], get(auth, ["anthropic", "api_key"]))
   end
 
   defp load_env do
