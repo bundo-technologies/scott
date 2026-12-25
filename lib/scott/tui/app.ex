@@ -499,7 +499,33 @@ defmodule Scott.TUI.App do
   defp message_rows(_, _), do: []
 
   defp block_rows(label, content, label_style, w) do
-    lines = (content || "") |> String.split("\n") |> Enum.take(60)
+    parts = split_code_blocks(content || "")
+
+    Enum.flat_map(parts, fn
+      {:text, text} ->
+        text_rows(label, text, label_style, w)
+
+      {:code, lang, code} ->
+        code_rows(lang, code, w)
+    end) ++ [[""]]
+  end
+
+  defp split_code_blocks(content) do
+    parts = String.split(content, "```")
+
+    parts
+    |> Enum.with_index()
+    |> Enum.map(fn {part, index} ->
+      if rem(index, 2) == 0, do: {:text, part, nil}, else: {:code, "", part}
+    end)
+    |> Enum.reject(fn
+      {:text, "", nil} -> true
+      _ -> false
+    end)
+  end
+
+  defp text_rows(label, text, label_style, w) do
+    lines = String.split(text, "\n") |> Enum.take(60)
     lines = if lines == [], do: [""], else: lines
     [first | rest] = lines
 
@@ -513,7 +539,26 @@ defmodule Scott.TUI.App do
         [{"  " <> truncate(line, max(w - 4, 10)), Style.new(fg: :white)}]
       end)
 
-    [header | rest_rows] ++ [[""]]
+    [header | rest_rows]
+  end
+
+  defp code_rows(lang, code, w) do
+    lines = String.split(code, "\n") |> Enum.take(40)
+    lines = if lines == [], do: [""], else: lines
+
+    header = [
+      {"  ▼ code", Style.new(fg: :magenta, attrs: [:bold])},
+      {truncate(lang, max(w - 10, 5)), Style.new(fg: :bright_black)}
+    ]
+
+    code_rows_ =
+      Enum.map(lines, fn line ->
+        [{"  │ " <> truncate(line, max(w - 6, 5)), Style.new(fg: :magenta)}]
+      end)
+
+    footer = [{"  └─", Style.new(fg: :magenta, attrs: [:bold])}]
+
+    [header | code_rows_] ++ [footer]
   end
 
   defp run_agent(messages, ctx) do
