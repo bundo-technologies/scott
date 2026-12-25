@@ -54,16 +54,17 @@ defmodule Scott.Agent.Loop do
       tools: tools,
       tool_ctx: tool_ctx,
       on_event: on_event,
-      started_at: System.system_time(:millisecond)
+      started_at: System.system_time(:millisecond),
+      total_usage: %{"prompt_tokens" => 0, "completion_tokens" => 0, "total_tokens" => 0}
     }
 
     emit(state, %{type: :run_started, mode: mode, provider: provider, model: model})
     step(state, 0)
   end
 
-  defp step(%{messages: messages} = state, n) when n >= @max_steps do
+  defp step(%{messages: messages, total_usage: total_usage} = state, n) when n >= @max_steps do
     emit(state, %{type: :error, message: "max steps reached"})
-    {:ok, messages, %{stop_reason: "max_steps"}}
+    {:ok, messages, %{stop_reason: "max_steps", usage: total_usage}}
   end
 
   defp step(state, n) do
@@ -89,6 +90,21 @@ defmodule Scott.Agent.Loop do
         assistant = Message.assistant(resp.content, resp.tool_calls)
         messages = state.messages ++ [assistant]
 
+        # Accumulate token usage
+        usage = resp.usage || %{}
+
+        total_usage =
+          %{
+            "prompt_tokens" =>
+              (state.total_usage["prompt_tokens"] || 0) + (usage["prompt_tokens"] || 0),
+            "completion_tokens" =>
+              (state.total_usage["completion_tokens"] || 0) + (usage["completion_tokens"] || 0),
+            "total_tokens" =>
+              (state.total_usage["total_tokens"] || 0) + (usage["total_tokens"] || 0)
+          }
+
+        emit(state, %{type: :token_usage, usage: total_usage})
+
         emit(state, %{
           type: :assistant_done,
           content: resp.content || "",
@@ -98,10 +114,10 @@ defmodule Scott.Agent.Loop do
 
         if resp.tool_calls == [] do
           emit(state, %{type: :completed, stop_reason: resp.stop_reason})
-          {:ok, messages, resp}
+          {:ok, messages, %{resp | usage: total_usage}}
         else
           messages = run_tools(resp.tool_calls, messages, state)
-          step(%{state | messages: messages}, n + 1)
+          step(%{state | messages: messages, total_usage: total_usage}, n + 1)
         end
 
       {:error, err} ->

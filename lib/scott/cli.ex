@@ -136,7 +136,8 @@ defmodule Scott.CLI do
       provider: provider,
       model: model,
       messages: messages,
-      session_id: session_id
+      session_id: session_id,
+      total_usage: %{"prompt_tokens" => 0, "completion_tokens" => 0, "total_tokens" => 0}
     })
   end
 
@@ -224,8 +225,22 @@ defmodule Scott.CLI do
               )
 
             case result do
-              {:ok, new_messages, _} ->
+              {:ok, new_messages, resp} ->
                 messages = drop_system(new_messages)
+
+                usage =
+                  resp.usage ||
+                    %{"prompt_tokens" => 0, "completion_tokens" => 0, "total_tokens" => 0}
+
+                total_usage = %{
+                  "prompt_tokens" =>
+                    (state.total_usage["prompt_tokens"] || 0) + (usage["prompt_tokens"] || 0),
+                  "completion_tokens" =>
+                    (state.total_usage["completion_tokens"] || 0) +
+                      (usage["completion_tokens"] || 0),
+                  "total_tokens" =>
+                    (state.total_usage["total_tokens"] || 0) + (usage["total_tokens"] || 0)
+                }
 
                 save_session(
                   state.cwd,
@@ -237,7 +252,7 @@ defmodule Scott.CLI do
                   messages
                 )
 
-                loop(%{state | messages: messages})
+                loop(%{state | messages: messages, total_usage: total_usage})
 
               {:error, err} ->
                 IO.puts(:stderr, "Error: #{inspect(err)}")
@@ -561,7 +576,13 @@ defmodule Scott.CLI do
 
   defp context_repl(state) do
     msg_count = length(state.messages)
+    usage = state.total_usage
     IO.puts("Context: #{msg_count} messages (compact threshold: 20, keep last: 10)")
+
+    IO.puts(
+      "Tokens: prompt=#{usage["prompt_tokens"]} completion=#{usage["completion_tokens"]} total=#{usage["total_tokens"]}"
+    )
+
     IO.puts("Mode: #{state.mode}  Provider: #{state.provider}  Model: #{state.model}")
     IO.puts("Session: #{state.session_id}")
     loop(state)
