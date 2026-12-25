@@ -50,6 +50,7 @@ defmodule Scott.CLI do
   defp run_prompt(prompt, opts) do
     cwd = opts[:cwd] || File.cwd!()
     config = Scott.Config.load(cwd, overrides(opts))
+    if Process.whereis(Scott.Plugin.Manager), do: Scott.Plugin.Manager.apply_project_config(cwd)
     session_id = opts[:resume] || Scott.Session.Server.new_id()
     messages = maybe_resume_messages(cwd, opts[:resume])
     mode = opts[:mode] || Scott.Config.mode(config)
@@ -90,6 +91,7 @@ defmodule Scott.CLI do
   defp repl(opts) do
     cwd = opts[:cwd] || File.cwd!()
     config = Scott.Config.load(cwd, overrides(opts))
+    if Process.whereis(Scott.Plugin.Manager), do: Scott.Plugin.Manager.apply_project_config(cwd)
     mode = opts[:mode] || Scott.Config.mode(config)
     provider = opts[:provider] || Scott.Config.provider(config)
     model = opts[:model] || Scott.Config.model(config)
@@ -177,6 +179,7 @@ defmodule Scott.CLI do
   defp start_tui(opts) do
     cwd = opts[:cwd] || File.cwd!()
     config = Scott.Config.load(cwd, overrides(opts))
+    if Process.whereis(Scott.Plugin.Manager), do: Scott.Plugin.Manager.apply_project_config(cwd)
     {:ok, _} = Application.ensure_all_started(:term_ui)
     TermUI.run(Scott.TUI.App, backend: :tty, context: %{cwd: cwd, config: config, opts: opts})
   end

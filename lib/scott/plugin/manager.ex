@@ -23,6 +23,10 @@ defmodule Scott.Plugin.Manager do
     GenServer.call(__MODULE__, :reload)
   end
 
+  def apply_project_config(cwd) do
+    GenServer.call(__MODULE__, {:apply_project_config, cwd})
+  end
+
   @impl true
   def init(_opts) do
     state = load_and_register()
@@ -32,6 +36,14 @@ defmodule Scott.Plugin.Manager do
   @impl true
   def handle_call(:reload, _from, _state) do
     {:reply, :ok, load_and_register()}
+  end
+
+  def handle_call({:apply_project_config, cwd}, _from, state) do
+    global = Scott.Config.load(System.user_home!(), %{})
+    project = Scott.Config.load(cwd, %{})
+    merged = deep_merge(Scott.Config.user_plugins(global), Scott.Config.user_plugins(project))
+    Scott.Plugin.Registry.put_user_plugins(merged)
+    {:reply, :ok, %{state | user_plugins: merged}}
   end
 
   defp load_and_register do
@@ -88,4 +100,9 @@ defmodule Scott.Plugin.Manager do
   rescue
     _ -> :ok
   end
+
+  defp deep_merge(left, right) when is_map(left) and is_map(right) do
+    Map.merge(left, right, fn _k, l, r -> if is_map(l) and is_map(r), do: deep_merge(l, r), else: r end)
+  end
+  defp deep_merge(_l, r), do: r
 end
