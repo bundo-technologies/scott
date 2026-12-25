@@ -137,9 +137,23 @@ defmodule Scott.Config do
 
   defp load_auth do
     auth = read_json(auth_path())
-    %{}
-    |> maybe_put(["openai", "api_key"], get(auth, ["openai", "api_key"]))
-    |> maybe_put(["anthropic", "api_key"], get(auth, ["anthropic", "api_key"]))
+    Enum.reduce(auth, %{}, fn
+      {provider, %{"api_key" => key}}, acc when is_binary(provider) and is_binary(key) and key != "" ->
+        acc
+        |> ensure_provider_map(provider)
+        |> put_in_path(["providers", provider, "api_key"], key)
+        |> then(fn a ->
+          # keep legacy keys too
+          if provider in ["openai", "anthropic"], do: put_in_path(a, [provider, "api_key"], key), else: a
+        end)
+      _, acc -> acc
+    end)
+  end
+
+  defp ensure_provider_map(acc, provider) do
+    providers = get(acc, ["providers"]) || %{}
+    p = Map.get(providers, provider) || %{}
+    put_in_path(acc, ["providers"], Map.put(providers, provider, p))
   end
 
   defp load_env do

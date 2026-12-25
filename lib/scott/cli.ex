@@ -548,26 +548,29 @@ defmodule Scott.CLI do
     IO.puts("anthropic: #{if status.anthropic, do: "key set", else: "missing"}")
   end
 
-  defp auth_set(provider, key) when provider in ["openai", "anthropic"] do
+  defp auth_set(provider, key) when is_binary(provider) and is_binary(key) do
     case Scott.Config.save_auth(provider, key) do
       :ok -> IO.puts("Saved #{provider} API key to #{Scott.Config.auth_path()}")
       {:error, err} -> IO.puts(:stderr, "Failed to save auth: #{inspect(err)}")
     end
   end
-  defp auth_set(provider, _key), do: IO.puts(:stderr, "Unknown provider: #{provider}")
 
   defp provider_list(opts) do
     cwd = opts[:cwd] || File.cwd!()
     config = Scott.Config.load(cwd, overrides(opts))
     IO.puts("default: #{Scott.Config.provider(config)}")
-    Enum.each(["openai", "anthropic"], fn p ->
-      model = Scott.Config.get(config, [p, "model"])
-      key = Scott.Config.get(config, [p, "api_key"])
-      IO.puts("- #{p} model=#{model} key=#{if(is_binary(key) and key != "", do: "set", else: "missing")}")
+    providers = Scott.Config.get(config, ["providers"]) || %{}
+    names = (Map.keys(providers) ++ ["openai", "anthropic"]) |> Enum.map(&to_string/1) |> Enum.uniq()
+    Enum.each(names, fn p ->
+      pconf = Map.get(providers, p) || %{}
+      model = Map.get(pconf, "model") || Scott.Config.get(config, [p, "model"])
+      key = Map.get(pconf, "api_key") || Scott.Config.get(config, [p, "api_key"])
+      type = Map.get(pconf, "type") || if(p == "anthropic", do: "anthropic", else: "openai_compat")
+      IO.puts("- #{p} (#{type}) model=#{model} key=#{if(is_binary(key) and key != "", do: "set", else: "missing")}")
     end)
   end
 
-  defp provider_use(provider, _opts) when provider in ["openai", "anthropic"] do
+  defp provider_use(provider, _opts) when is_binary(provider) do
     path = Scott.Config.global_path()
     existing = case File.read(path) do
       {:ok, data} -> case JSON.decode(data) do {:ok, m} when is_map(m) -> m; _ -> %{} end
@@ -578,7 +581,6 @@ defmodule Scott.CLI do
     File.write!(path, JSON.encode!(updated))
     IO.puts("Default provider set to #{provider} in #{path}")
   end
-  defp provider_use(provider, _opts), do: IO.puts(:stderr, "Unknown provider: #{provider}")
   defp help do
     """
     Scott - coding agent

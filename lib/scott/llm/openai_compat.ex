@@ -7,9 +7,11 @@ defmodule Scott.LLM.OpenAICompat do
   @impl true
   def complete(request, opts \\ []) do
     config = Keyword.fetch!(opts, :config)
-    base_url = get(config, ["openai", "base_url"]) || "https://api.openai.com/v1"
-    api_key = get(config, ["openai", "api_key"])
-    model = request[:model] || get(config, ["openai", "model"]) || "gpt-4.1-mini"
+    provider = Keyword.get(opts, :provider_name, request[:provider] || Scott.Config.provider(config))
+    pconf = provider_config(config, provider)
+    base_url = pconf["base_url"] || get(config, ["openai", "base_url"]) || "https://api.openai.com/v1"
+    api_key = pconf["api_key"] || get(config, ["openai", "api_key"])
+    model = request[:model] || pconf["model"] || get(config, ["openai", "model"]) || "gpt-4.1-mini"
     on_delta = Keyword.get(opts, :on_delta)
 
     if is_nil(api_key) or api_key == "" do
@@ -195,6 +197,12 @@ defmodule Scott.LLM.OpenAICompat do
     else
       headers
     end
+  end
+
+  defp provider_config(config, provider) do
+    providers = Scott.Config.get(config, ["providers"]) || %{}
+    p = Map.get(providers, provider) || %{}
+    if provider == "openai", do: Map.merge(%{"base_url" => Scott.Config.get(config, ["openai", "base_url"]), "api_key" => Scott.Config.get(config, ["openai", "api_key"]), "model" => Scott.Config.get(config, ["openai", "model"])}, p), else: p
   end
 
   defp get(config, path), do: Scott.Config.get(config, path)
