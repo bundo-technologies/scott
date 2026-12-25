@@ -80,12 +80,30 @@ defmodule Scott.Session.Server do
       updated_at: DateTime.utc_now() |> DateTime.to_iso8601()
     }
 
-    Scott.Session.StoreJSON.save(state.cwd, state.id, meta, state.messages)
+    store_module().save(state.cwd, state.id, meta, state.messages)
   rescue
     _ -> :ok
   end
 
-  defp drop_system(messages), do: Enum.reject(messages, fn m -> (m[:role] || m["role"]) == "system" end)
+  defp drop_system(messages),
+    do: Enum.reject(messages, fn m -> (m[:role] || m["role"]) == "system" end)
+
+  defp store_module do
+    case safe_lookup(:store, "json") do
+      {:ok, mod} -> mod
+      _ -> Scott.Session.StoreJSON
+    end
+  end
+
+  defp safe_lookup(capability, name) do
+    if Process.whereis(Scott.Plugin.Registry) do
+      Scott.Plugin.Registry.lookup(capability, name)
+    else
+      :error
+    end
+  rescue
+    _ -> :error
+  end
 
   def new_id do
     "ses_" <> (:crypto.strong_rand_bytes(8) |> Base.url_encode64(padding: false))

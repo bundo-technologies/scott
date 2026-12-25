@@ -3,7 +3,7 @@ defmodule Scott.Agent.Prompt do
 
   def system(config, cwd) do
     mode = Scott.Config.mode(config)
-    ctx = Scott.Project.Context.load(cwd)
+    ctx = context_module().load(cwd)
 
     base = """
     You are Scott, a coding agent running in the terminal.
@@ -29,5 +29,22 @@ defmodule Scott.Agent.Prompt do
       end
 
     base <> instructions
+  end
+
+  defp context_module do
+    case safe_lookup(:context, "agents_md") do
+      {:ok, mod} -> mod
+      _ -> Scott.Project.Context
+    end
+  end
+
+  defp safe_lookup(capability, name) do
+    if Process.whereis(Scott.Plugin.Registry) do
+      Scott.Plugin.Registry.lookup(capability, name)
+    else
+      :error
+    end
+  rescue
+    _ -> :error
   end
 end
