@@ -57,6 +57,11 @@ defmodule Scott.Plugin.Manager do
       deep_merge(Scott.Config.user_plugins(global), Scott.Config.user_plugins(project))
       |> normalize_user_plugins()
 
+    # Rebuild module registrations so removed/disabled trusted user plugins don't linger.
+    if Process.whereis(Scott.Plugin.Registry), do: Scott.Plugin.Registry.clear_modules()
+    register_builtin_plugins(state.internal)
+    register_trusted_user_plugins(merged)
+
     Scott.Plugin.Registry.put_user_plugins(merged)
     {:reply, :ok, %{state | user_plugins: merged}}
   end
@@ -73,6 +78,17 @@ defmodule Scott.Plugin.Manager do
     # are actually removed on reload.
     if Process.whereis(Scott.Plugin.Registry), do: Scott.Plugin.Registry.clear_modules()
 
+    register_builtin_plugins(internal_plugins)
+
+    # User plugins are declared (not dynamically code-loaded yet) unless explicitly trusted.
+    global_user = normalize_user_plugins(global_user)
+    Scott.Plugin.Registry.put_user_plugins(global_user)
+    register_trusted_user_plugins(global_user)
+
+    %{loaded: @builtin, internal: internal_plugins, user_plugins: global_user}
+  end
+
+  defp register_builtin_plugins(internal_plugins) do
     Enum.each(@builtin, fn mod ->
       if Code.ensure_loaded?(mod) and function_exported?(mod, :manifest, 0) do
         manifest = mod.manifest()
@@ -86,13 +102,84 @@ defmodule Scott.Plugin.Manager do
         end
       end
     end)
-
-    # User plugins are declared (not dynamically code-loaded yet).
-    global_user = normalize_user_plugins(global_user)
-    Scott.Plugin.Registry.put_user_plugins(global_user)
-
-    %{loaded: @builtin, internal: internal_plugins, user_plugins: global_user}
   end
+
+  defp register_trusted_user_plugins(user_plugins) when is_map(user_plugins) do
+    user_plugins
+    |> Enum.sort_by(fn {k, _v} -> to_string(k) end)
+    |> Enum.each(fn {_id, decl} ->
+      register_trusted_user_plugin(decl)
+    end)
+  end
+
+  defp register_trusted_user_plugins(_), do: :ok
+
+  defp register_trusted_user_plugin(decl) when is_map(decl) do
+    # Only attempt explicit trusted module loading; untrusted/path-based declarations are ignored.
+    trusted = get_in_decl(decl, "trusted") == true
+    enabled = get_in_decl(decl, "enabled") != false
+    has_module = is_binary(get_in_decl(decl, "module"))
+    has_path = is_binary(get_in_decl(decl, "path"))
+
+    cond do
+      not enabled or not trusted ->
+        :ok
+
+      has_path and not has_module ->
+        # No safe path-based loading mechanism.
+        :ok
+
+      has_module ->
+        case Scott.Plugin.Loader.load_trusted(decl) do
+          {:ok, %{module: mod, manifest: manifest}} ->
+            name =
+              manifest[:name] || manifest["name"] || get_in_decl(decl, "id") ||
+                get_in_decl(decl, "name")
+
+            caps = manifest[:capabilities] || manifest["capabilities"] || []
+
+            Enum.each(caps, fn cap ->
+              cap_atom = if is_atom(cap), do: cap, else: safe_capability_atom(cap)
+              if is_atom(cap_atom), do: Scott.Plugin.Registry.register(cap_atom, name, mod)
+            end)
+
+          {:error, _reason} ->
+            :ok
+        end
+
+      true ->
+        :ok
+    end
+  end
+
+  defp register_trusted_user_plugin(_), do: :ok
+
+  defp get_in_decl(map, key) when is_map(map) and is_binary(key) do
+    case Map.fetch(map, key) do
+      {:ok, v} ->
+        v
+
+      :error ->
+        atom_key =
+          try do
+            String.to_existing_atom(key)
+          rescue
+            _ -> nil
+          end
+
+        if atom_key, do: Map.get(map, atom_key), else: nil
+    end
+  end
+
+  defp safe_capability_atom(cap) when is_binary(cap) do
+    try do
+      String.to_existing_atom(cap)
+    rescue
+      _ -> nil
+    end
+  end
+
+  defp safe_capability_atom(_), do: nil
 
   defp internal_enabled?(internal_plugins, name) do
     case Map.get(internal_plugins, name) do

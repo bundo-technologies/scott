@@ -2,12 +2,14 @@ defmodule Scott.Plugin.UserPlugin do
   @moduledoc false
 
   @enforce_keys [:id]
-  defstruct [:id, :path, enabled: true, config: %{}, capabilities: []]
+  defstruct [:id, :path, :module, enabled: true, trusted: false, config: %{}, capabilities: []]
 
   @type t :: %__MODULE__{
           id: String.t(),
           path: String.t() | nil,
+          module: String.t() | nil,
           enabled: boolean(),
+          trusted: boolean(),
           config: map(),
           capabilities: [String.t()]
         }
@@ -16,14 +18,18 @@ defmodule Scott.Plugin.UserPlugin do
   def validate(decl) when is_map(decl) do
     with {:ok, id} <- fetch_id(decl),
          {:ok, enabled} <- fetch_enabled(decl),
+         {:ok, trusted} <- fetch_trusted(decl),
          {:ok, path} <- fetch_path(decl),
+         {:ok, module} <- fetch_module(decl),
          {:ok, config} <- fetch_config(decl),
          {:ok, capabilities} <- fetch_capabilities(decl) do
       {:ok,
        %__MODULE__{
          id: id,
          enabled: enabled,
+         trusted: trusted,
          path: path,
+         module: module,
          config: config,
          capabilities: capabilities
        }}
@@ -58,6 +64,14 @@ defmodule Scott.Plugin.UserPlugin do
     end
   end
 
+  defp fetch_trusted(decl) do
+    case get(decl, "trusted") do
+      nil -> {:ok, false}
+      v when is_boolean(v) -> {:ok, v}
+      _ -> {:error, "plugin \"trusted\" must be a boolean"}
+    end
+  end
+
   defp fetch_path(decl) do
     case get(decl, "path") do
       nil ->
@@ -70,6 +84,21 @@ defmodule Scott.Plugin.UserPlugin do
 
       _ ->
         {:error, "plugin \"path\" must be a non-empty string"}
+    end
+  end
+
+  defp fetch_module(decl) do
+    case get(decl, "module") do
+      nil ->
+        {:ok, nil}
+
+      v when is_binary(v) ->
+        if String.trim(v) == "",
+          do: {:error, "plugin \"module\" must be a non-empty string"},
+          else: {:ok, String.trim(v)}
+
+      _ ->
+        {:error, "plugin \"module\" must be a non-empty string"}
     end
   end
 

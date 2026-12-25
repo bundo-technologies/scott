@@ -95,7 +95,9 @@ defmodule Scott.PluginSystemTest do
                "demo.tool" => %{
                  "id" => "demo.tool",
                  "enabled" => false,
+                 "trusted" => false,
                  "path" => nil,
+                 "module" => nil,
                  "config" => %{
                    "a" => 1,
                    "b" => 2,

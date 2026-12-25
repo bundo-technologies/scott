@@ -78,7 +78,9 @@ defmodule Scott.Plugin.Manifest do
       Map.has_key?(map, "path") or Map.has_key?(map, :path) or
       Map.has_key?(map, "enabled") or Map.has_key?(map, :enabled) or
       Map.has_key?(map, "config") or Map.has_key?(map, :config) or
-      Map.has_key?(map, "capabilities") or Map.has_key?(map, :capabilities)
+      Map.has_key?(map, "capabilities") or Map.has_key?(map, :capabilities) or
+      Map.has_key?(map, "trusted") or Map.has_key?(map, :trusted) or
+      Map.has_key?(map, "module") or Map.has_key?(map, :module)
   end
 
   defp ensure_id(value, key) when is_map(value) do
